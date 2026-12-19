@@ -1,0 +1,895 @@
+{
+  "SDKVersion": 2,
+  "Name": "Etcher",
+  "Description": "Run the Etcher audio router from your Stream Deck: tracks, sends, effects and the mixer pages.",
+  "Author": "DavidHiFi",
+  "Version": "1.1.1.0",
+  "URL": "https://github.com/DavidHiFi",
+  "Icon": "imgs/plugin",
+  "Category": "Etcher",
+  "CategoryIcon": "imgs/category",
+  "CodePath": "bin/etcher-deck.exe",
+  "CodePathWin": "bin/etcher-deck.exe",
+  "OS": [
+    {
+      "Platform": "windows",
+      "MinimumVersion": "10"
+    }
+  ],
+  "Software": {
+    "MinimumVersion": "6.5"
+  },
+  "Profiles": [
+    {
+      "Name": "profiles/EtcherMixer",
+      "DeviceType": 0,
+      "Readonly": false,
+      "AutoInstall": false,
+      "DontAutoSwitchWhenInstalled": true
+    },
+    {
+      "Name": "profiles/EtcherTrack",
+      "DeviceType": 0,
+      "Readonly": false,
+      "AutoInstall": false,
+      "DontAutoSwitchWhenInstalled": true
+    },
+    {
+      "Name": "profiles/EtcherFx",
+      "DeviceType": 0,
+      "Readonly": false,
+      "AutoInstall": false,
+      "DontAutoSwitchWhenInstalled": true
+    }
+  ],
+  "Actions": [
+    {
+      "Name": "Mute track",
+      "UUID": "com.davidhifi.etcher.mute",
+      "Icon": "imgs/actions/mute",
+      "Tooltip": "Mute or unmute a track or return.",
+      "PropertyInspectorPath": "pi/pi.html",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "SupportedInMultiActions": true,
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/keys/mute-0",
+          "ShowTitle": false
+        },
+        {
+          "Image": "imgs/keys/mute-1",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "Name": "Solo track",
+      "UUID": "com.davidhifi.etcher.solo",
+      "Icon": "imgs/actions/solo",
+      "Tooltip": "Solo or unsolo a track or return.",
+      "PropertyInspectorPath": "pi/pi.html",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "SupportedInMultiActions": true,
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/keys/solo-0",
+          "ShowTitle": false
+        },
+        {
+          "Image": "imgs/keys/solo-1",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "Name": "Track on",
+      "UUID": "com.davidhifi.etcher.trackon",
+      "Icon": "imgs/actions/trackon",
+      "Tooltip": "Shows whether a track or return is playing, and mutes it.",
+      "PropertyInspectorPath": "pi/pi.html",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "SupportedInMultiActions": true,
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/keys/trackon-0",
+          "ShowTitle": false
+        },
+        {
+          "Image": "imgs/keys/trackon-1",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "Name": "Volume",
+      "UUID": "com.davidhifi.etcher.volume",
+      "Icon": "imgs/actions/volume",
+      "Tooltip": "Set, raise or lower a track's volume. Hold a step key to repeat.",
+      "PropertyInspectorPath": "pi/pi.html",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "SupportedInMultiActions": true,
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/keys/volume-0",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "Name": "Pan",
+      "UUID": "com.davidhifi.etcher.pan",
+      "Icon": "imgs/actions/pan",
+      "Tooltip": "Set, nudge or centre a track's pan.",
+      "PropertyInspectorPath": "pi/pi.html",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "SupportedInMultiActions": true,
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/keys/pan-0",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "Name": "Send",
+      "UUID": "com.davidhifi.etcher.send",
+      "Icon": "imgs/actions/send",
+      "Tooltip": "Turn a send on or off, or set its level.",
+      "PropertyInspectorPath": "pi/pi.html",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "SupportedInMultiActions": true,
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/keys/send-0",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "Name": "Effect",
+      "UUID": "com.davidhifi.etcher.effect",
+      "Icon": "imgs/actions/effect",
+      "Tooltip": "Switch an effect, or a group of effects, on or off. Hold mode is on while the key is down.",
+      "PropertyInspectorPath": "pi/pi.html",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "SupportedInMultiActions": true,
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/keys/effect-0",
+          "ShowTitle": false
+        },
+        {
+          "Image": "imgs/keys/effect-1",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "Name": "Effect setting",
+      "UUID": "com.davidhifi.etcher.setting",
+      "Icon": "imgs/actions/setting",
+      "Tooltip": "Change one setting of an effect.",
+      "PropertyInspectorPath": "pi/pi.html",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "SupportedInMultiActions": true,
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/keys/setting-0",
+          "ShowTitle": false
+        },
+        {
+          "Image": "imgs/keys/setting-1",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "Name": "Voice mute",
+      "UUID": "com.davidhifi.etcher.voicemute",
+      "Icon": "imgs/actions/voicemute",
+      "Tooltip": "Mute the whole mic chain.",
+      "PropertyInspectorPath": "pi/pi.html",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "SupportedInMultiActions": true,
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/keys/voicemute-0",
+          "ShowTitle": false
+        },
+        {
+          "Image": "imgs/keys/voicemute-1",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "Name": "Bypass",
+      "UUID": "com.davidhifi.etcher.bypass",
+      "Icon": "imgs/actions/bypass",
+      "Tooltip": "Bypass the whole mic chain.",
+      "PropertyInspectorPath": "pi/pi.html",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "SupportedInMultiActions": true,
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/keys/bypass-0",
+          "ShowTitle": false
+        },
+        {
+          "Image": "imgs/keys/bypass-1",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "Name": "Record",
+      "UUID": "com.davidhifi.etcher.record",
+      "Icon": "imgs/actions/record",
+      "Tooltip": "Start or stop recording.",
+      "PropertyInspectorPath": "pi/pi.html",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "SupportedInMultiActions": true,
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/keys/record-0",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "Name": "Add track",
+      "UUID": "com.davidhifi.etcher.addtrack",
+      "Icon": "imgs/actions/addtrack",
+      "Tooltip": "Add a new track or return.",
+      "PropertyInspectorPath": "pi/pi.html",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "SupportedInMultiActions": true,
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/keys/addtrack-0",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "Name": "Etcher Mixer",
+      "UUID": "com.davidhifi.etcher.mixer",
+      "Icon": "imgs/actions/mixer",
+      "Tooltip": "Open the Etcher mixer pages on this deck.",
+      "PropertyInspectorPath": "pi/pi.html",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "SupportedInMultiActions": true,
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/keys/mixer-0",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "Name": "Show Etcher",
+      "UUID": "com.davidhifi.etcher.window",
+      "Icon": "imgs/actions/window",
+      "Tooltip": "Bring Etcher's window to the front.",
+      "PropertyInspectorPath": "pi/pi.html",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "SupportedInMultiActions": true,
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/keys/window-0",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "Name": "Clip",
+      "UUID": "com.davidhifi.etcher.clip",
+      "Icon": "imgs/actions/clip",
+      "Tooltip": "Play a clip slot while the key is held. Lights while that clip plays.",
+      "PropertyInspectorPath": "pi/pi.html",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "SupportedInMultiActions": true,
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/keys/clip-0",
+          "ShowTitle": false
+        },
+        {
+          "Image": "imgs/keys/clip-1",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "Name": "Scene",
+      "UUID": "com.davidhifi.etcher.scene",
+      "Icon": "imgs/actions/scene",
+      "Tooltip": "Launch a scene row: every track plays its clip in that row. Lights while the row plays.",
+      "PropertyInspectorPath": "pi/pi.html",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "SupportedInMultiActions": true,
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/keys/scene-0",
+          "ShowTitle": false
+        },
+        {
+          "Image": "imgs/keys/scene-1",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "Name": "Stop clips",
+      "UUID": "com.davidhifi.etcher.stopall",
+      "Icon": "imgs/actions/stopall",
+      "Tooltip": "Stop every playing clip, or one track's clip.",
+      "PropertyInspectorPath": "pi/pi.html",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "SupportedInMultiActions": true,
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/keys/stopall-0",
+          "ShowTitle": false
+        },
+        {
+          "Image": "imgs/keys/stopall-1",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "Name": "Arm track",
+      "UUID": "com.davidhifi.etcher.arm",
+      "Icon": "imgs/actions/arm",
+      "Tooltip": "Arm or disarm a track for recording. Lights when armed.",
+      "PropertyInspectorPath": "pi/pi.html",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "SupportedInMultiActions": true,
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/keys/arm-0",
+          "ShowTitle": false
+        },
+        {
+          "Image": "imgs/keys/arm-1",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "Name": "Monitor",
+      "UUID": "com.davidhifi.etcher.monitor",
+      "Icon": "imgs/actions/monitor",
+      "Tooltip": "Turn a track's input monitoring on or off.",
+      "PropertyInspectorPath": "pi/pi.html",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "SupportedInMultiActions": true,
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/keys/monitor-0",
+          "ShowTitle": false
+        },
+        {
+          "Image": "imgs/keys/monitor-1",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "Name": "Track delay",
+      "UUID": "com.davidhifi.etcher.trackdelay",
+      "Icon": "imgs/actions/trackdelay",
+      "Tooltip": "Set, switch or nudge a track's delay in milliseconds. Shows the delay.",
+      "PropertyInspectorPath": "pi/pi.html",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "SupportedInMultiActions": true,
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/keys/trackdelay-0",
+          "ShowTitle": false
+        },
+        {
+          "Image": "imgs/keys/trackdelay-1",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "Name": "Undo",
+      "UUID": "com.davidhifi.etcher.undo",
+      "Icon": "imgs/actions/undo",
+      "Tooltip": "Undo the last change in Etcher.",
+      "PropertyInspectorPath": "pi/pi.html",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "SupportedInMultiActions": true,
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/keys/undo-0",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "Name": "Redo",
+      "UUID": "com.davidhifi.etcher.redo",
+      "Icon": "imgs/actions/redo",
+      "Tooltip": "Redo the change you just undid.",
+      "PropertyInspectorPath": "pi/pi.html",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "SupportedInMultiActions": true,
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/keys/redo-0",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "Name": "App volume",
+      "UUID": "com.davidhifi.etcher.appvolume",
+      "Icon": "imgs/actions/appvolume",
+      "Tooltip": "Change one app's Windows volume.",
+      "PropertyInspectorPath": "pi/pi.html",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "SupportedInMultiActions": true,
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/keys/appvolume-0",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "Name": "Device volume",
+      "UUID": "com.davidhifi.etcher.devicevolume",
+      "Icon": "imgs/actions/devicevolume",
+      "Tooltip": "Change a device's Windows volume.",
+      "PropertyInspectorPath": "pi/pi.html",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "SupportedInMultiActions": true,
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/keys/devicevolume-0",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "Name": "Back",
+      "UUID": "com.davidhifi.etcher.back",
+      "Icon": "imgs/actions/back",
+      "Tooltip": "Go back to the previous page.",
+      "PropertyInspectorPath": "pi/pi.html",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "SupportedInMultiActions": false,
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/keys/back-0",
+          "ShowTitle": false
+        }
+      ],
+      "VisibleInActionsList": false
+    },
+    {
+      "Name": "Mixer slot",
+      "UUID": "com.davidhifi.etcher.mslot",
+      "Icon": "imgs/actions/mslot",
+      "Tooltip": "Mixer page: one track.",
+      "PropertyInspectorPath": "pi/pi.html",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "SupportedInMultiActions": false,
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/keys/mslot-0",
+          "ShowTitle": false
+        }
+      ],
+      "VisibleInActionsList": false
+    },
+    {
+      "Name": "Mixer previous page",
+      "UUID": "com.davidhifi.etcher.mprev",
+      "Icon": "imgs/actions/mprev",
+      "Tooltip": "Mixer page: previous page.",
+      "PropertyInspectorPath": "pi/pi.html",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "SupportedInMultiActions": false,
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/keys/mprev-0",
+          "ShowTitle": false
+        }
+      ],
+      "VisibleInActionsList": false
+    },
+    {
+      "Name": "Mixer next page",
+      "UUID": "com.davidhifi.etcher.mnext",
+      "Icon": "imgs/actions/mnext",
+      "Tooltip": "Mixer page: next page.",
+      "PropertyInspectorPath": "pi/pi.html",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "SupportedInMultiActions": false,
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/keys/mnext-0",
+          "ShowTitle": false
+        }
+      ],
+      "VisibleInActionsList": false
+    },
+    {
+      "Name": "Track tile",
+      "UUID": "com.davidhifi.etcher.tktile",
+      "Icon": "imgs/actions/tktile",
+      "Tooltip": "Track page: the selected track.",
+      "PropertyInspectorPath": "pi/pi.html",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "SupportedInMultiActions": false,
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/keys/tktile-0",
+          "ShowTitle": false
+        }
+      ],
+      "VisibleInActionsList": false
+    },
+    {
+      "Name": "Track pan",
+      "UUID": "com.davidhifi.etcher.tkpan",
+      "Icon": "imgs/actions/tkpan",
+      "Tooltip": "Track page: pan.",
+      "PropertyInspectorPath": "pi/pi.html",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "SupportedInMultiActions": false,
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/keys/tkpan-0",
+          "ShowTitle": false
+        }
+      ],
+      "VisibleInActionsList": false
+    },
+    {
+      "Name": "Track mute",
+      "UUID": "com.davidhifi.etcher.tkmute",
+      "Icon": "imgs/actions/tkmute",
+      "Tooltip": "Track page: mute.",
+      "PropertyInspectorPath": "pi/pi.html",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "SupportedInMultiActions": false,
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/keys/tkmute-0",
+          "ShowTitle": false
+        }
+      ],
+      "VisibleInActionsList": false
+    },
+    {
+      "Name": "Track solo",
+      "UUID": "com.davidhifi.etcher.tksolo",
+      "Icon": "imgs/actions/tksolo",
+      "Tooltip": "Track page: solo.",
+      "PropertyInspectorPath": "pi/pi.html",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "SupportedInMultiActions": false,
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/keys/tksolo-0",
+          "ShowTitle": false
+        }
+      ],
+      "VisibleInActionsList": false
+    },
+    {
+      "Name": "Track minus",
+      "UUID": "com.davidhifi.etcher.tkminus",
+      "Icon": "imgs/actions/tkminus",
+      "Tooltip": "Track page: lower the selected item.",
+      "PropertyInspectorPath": "pi/pi.html",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "SupportedInMultiActions": false,
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/keys/tkminus-0",
+          "ShowTitle": false
+        }
+      ],
+      "VisibleInActionsList": false
+    },
+    {
+      "Name": "Track plus",
+      "UUID": "com.davidhifi.etcher.tkplus",
+      "Icon": "imgs/actions/tkplus",
+      "Tooltip": "Track page: raise the selected item.",
+      "PropertyInspectorPath": "pi/pi.html",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "SupportedInMultiActions": false,
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/keys/tkplus-0",
+          "ShowTitle": false
+        }
+      ],
+      "VisibleInActionsList": false
+    },
+    {
+      "Name": "Track send",
+      "UUID": "com.davidhifi.etcher.tksend",
+      "Icon": "imgs/actions/tksend",
+      "Tooltip": "Track page: one send.",
+      "PropertyInspectorPath": "pi/pi.html",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "SupportedInMultiActions": false,
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/keys/tksend-0",
+          "ShowTitle": false
+        }
+      ],
+      "VisibleInActionsList": false
+    },
+    {
+      "Name": "Track previous",
+      "UUID": "com.davidhifi.etcher.tkprev",
+      "Icon": "imgs/actions/tkprev",
+      "Tooltip": "Track page: previous track.",
+      "PropertyInspectorPath": "pi/pi.html",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "SupportedInMultiActions": false,
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/keys/tkprev-0",
+          "ShowTitle": false
+        }
+      ],
+      "VisibleInActionsList": false
+    },
+    {
+      "Name": "Track next",
+      "UUID": "com.davidhifi.etcher.tknext",
+      "Icon": "imgs/actions/tknext",
+      "Tooltip": "Track page: next track.",
+      "PropertyInspectorPath": "pi/pi.html",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "SupportedInMultiActions": false,
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/keys/tknext-0",
+          "ShowTitle": false
+        }
+      ],
+      "VisibleInActionsList": false
+    },
+    {
+      "Name": "Track effects",
+      "UUID": "com.davidhifi.etcher.tkfx",
+      "Icon": "imgs/actions/tkfx",
+      "Tooltip": "Track page: open this track's effects.",
+      "PropertyInspectorPath": "pi/pi.html",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "SupportedInMultiActions": false,
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/keys/tkfx-0",
+          "ShowTitle": false
+        }
+      ],
+      "VisibleInActionsList": false
+    },
+    {
+      "Name": "Effect slot",
+      "UUID": "com.davidhifi.etcher.fxslot",
+      "Icon": "imgs/actions/fxslot",
+      "Tooltip": "Effects page: one effect of the chain.",
+      "PropertyInspectorPath": "pi/pi.html",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "SupportedInMultiActions": false,
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/keys/fxslot-0",
+          "ShowTitle": false
+        }
+      ],
+      "VisibleInActionsList": false
+    },
+    {
+      "Name": "Effects previous page",
+      "UUID": "com.davidhifi.etcher.fxprev",
+      "Icon": "imgs/actions/fxprev",
+      "Tooltip": "Effects page: previous page.",
+      "PropertyInspectorPath": "pi/pi.html",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "SupportedInMultiActions": false,
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/keys/fxprev-0",
+          "ShowTitle": false
+        }
+      ],
+      "VisibleInActionsList": false
+    },
+    {
+      "Name": "Effects next page",
+      "UUID": "com.davidhifi.etcher.fxnext",
+      "Icon": "imgs/actions/fxnext",
+      "Tooltip": "Effects page: next page.",
+      "PropertyInspectorPath": "pi/pi.html",
+      "Controllers": [
+        "Keypad"
+      ],
+      "DisableAutomaticStates": true,
+      "SupportedInMultiActions": false,
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/keys/fxnext-0",
+          "ShowTitle": false
+        }
+      ],
+      "VisibleInActionsList": false
+    }
+  ]
+}

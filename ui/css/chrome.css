@@ -1,0 +1,514 @@
+/* chrome: Ableton 12 style pass, 18 Dec. Loaded after base.css and arrange.css.
+   Flat bars and lists like Live 12: no edge at rest, the blue-to-mauve edge only on hover and keyboard focus,
+   on and picked states filled with the accent and dark text. base.css paints every control edge with !important
+   rules worth two ids, so each rule here starts with three :not(#id) steps on :root to win cleanly. */
+:root{
+  --ch-sep:color-mix(in srgb,var(--s1) 60%,transparent);
+  --ch-hov:color-mix(in srgb,var(--s0) 60%,var(--mantle));
+  --ch-well:var(--crust);
+}
+
+/* ---------------------------------------------------------------- 1. Top bar: flat transport strip */
+/* Keep the centre stable when both sides have room. Each column retains its
+   controls' intrinsic width, so a wider group cannot spill into another. */
+:root:not(#a):not(#b):not(#c) #topbar{
+  border:1px solid var(--edge);background:var(--mantle) padding-box;
+  box-sizing:border-box;height:44px;min-height:0;padding:0 8px;
+  grid-template-columns:minmax(max-content,1fr) max-content minmax(max-content,1fr);
+  grid-template-areas:"l c r";gap:0 10px;
+  overflow-x:auto;scrollbar-width:thin;
+}
+:root:not(#a):not(#b):not(#c) #topbar :is(.vt-l,.vt-c,.vt-r){flex-wrap:nowrap;gap:8px}
+:root:not(#a):not(#b):not(#c) #topbar .vt-c{justify-content:center}
+:root:not(#a):not(#b):not(#c) #topbar .vt-r{justify-content:flex-end}
+:root:not(#a):not(#b):not(#c) #topbar .dock{gap:6px}
+:root:not(#a):not(#b):not(#c) #topbar:hover:not(:has(:is(button,input,select,textarea,a,[tabindex],[role]):hover)){
+  border-color:transparent;background:linear-gradient(var(--mantle),var(--mantle)) padding-box,var(--grad) border-box;
+}
+:root:not(#a):not(#b):not(#c) #topbar :is(.dk,.icob,.btn){
+  border-color:transparent!important;background:transparent!important;border-radius:6px;color:var(--st1);
+}
+:root:not(#a):not(#b):not(#c) #topbar :is(.dk,.icob,.btn):is(:hover,:focus-visible,[aria-expanded="true"]:not(#brFold)):not(:disabled,[aria-disabled="true"],.on,[aria-selected="true"],[aria-pressed="true"]){
+  background:linear-gradient(var(--ch-hov),var(--ch-hov)) padding-box,var(--grad) border-box!important;color:var(--text);
+}
+/* On and picked: a solid accent fill with dark words. */
+:root:not(#a):not(#b):not(#c) #topbar :is(.vtab-b.on,.btab[aria-selected="true"],#mapBtn[aria-pressed="true"]){
+  background:var(--ac) border-box!important;color:var(--crust);
+}
+:root:not(#a):not(#b):not(#c) #topbar :is(.vtab-b.on,.btab[aria-selected="true"],#mapBtn[aria-pressed="true"]):is(:hover,:focus-visible){
+  background:linear-gradient(var(--ac),var(--ac)) padding-box,var(--grad) border-box!important;color:var(--crust);
+}
+
+/* Transport: square flat keys, play fills green and record fills red while on. */
+:root:not(#a):not(#b):not(#c) #topbar .trns{gap:4px;align-items:center}
+:root:not(#a):not(#b):not(#c) #topbar .trns .tcirc.dk{width:30px;height:30px;border-radius:6px}
+:root:not(#a):not(#b):not(#c) #topbar .trns .tcirc.rec .rd{background:var(--red)}
+:root:not(#a):not(#b):not(#c) #topbar .trns #mRun[aria-pressed="true"]{background:var(--green) border-box!important;color:var(--crust)}
+:root:not(#a):not(#b):not(#c) #topbar .trns #mRec[aria-pressed="true"]{background:var(--red) border-box!important;color:var(--crust)}
+:root:not(#a):not(#b):not(#c) #topbar .trns #mRec[aria-pressed="true"] .rd{background:var(--crust)}
+:root:not(#a):not(#b):not(#c) #topbar .trns #mRun[aria-pressed="true"]:is(:hover,:focus-visible){background:linear-gradient(var(--green),var(--green)) padding-box,var(--grad) border-box!important}
+:root:not(#a):not(#b):not(#c) #topbar .trns #mRec[aria-pressed="true"]:is(:hover,:focus-visible){background:linear-gradient(var(--red),var(--red)) padding-box,var(--grad) border-box!important}
+:root:not(#a):not(#b):not(#c) #topbar .trns .tapb{height:30px;padding:0 10px;border-radius:6px;font-size:12px}
+
+/* Tempo readout: a flat dark well, like Live's tempo box. */
+.tbpm{display:inline-flex;align-items:center;gap:4px;height:30px;padding:0 8px 0 2px;box-sizing:border-box;flex:none;
+  border:var(--edge-width) solid transparent;border-radius:6px;background:var(--ch-well) padding-box;color:var(--o1);
+  font-size:10.5px;font-weight:600;letter-spacing:.4px;cursor:text}
+.tbpm:is(:hover,:focus-within){background:linear-gradient(var(--ch-well),var(--ch-well)) padding-box,var(--grad) border-box}
+.tbpm input{width:38px;height:100%;padding:0 0 0 4px;border:0;background:transparent;color:var(--text);font:inherit;
+  font-size:13px;font-weight:600;letter-spacing:0;text-align:right;font-variant-numeric:tabular-nums;outline:none;appearance:textfield;-moz-appearance:textfield}
+.tbpm input::-webkit-inner-spin-button,.tbpm input::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+
+/* View switch: one dark well, the open view filled. */
+:root:not(#a):not(#b):not(#c) #topbar .vtabs.dock{height:30px;padding:2px;gap:2px;box-sizing:border-box;border-radius:8px;background:var(--ch-well)}
+:root:not(#a):not(#b):not(#c) #topbar .vtabs .vtab-b{height:100%;padding:0 12px;border-radius:6px}
+:root:not(#a):not(#b):not(#c) #topbar .vtabs .vtab-b:not(.on):is(:hover,:focus-visible){
+  background:linear-gradient(var(--ch-hov),var(--ch-hov)) padding-box,var(--grad) border-box!important;
+}
+
+/* Narrower windows, in small steps measured against the real buttons, so the bar tightens
+   smoothly and never spills: each step starts just before the one above runs out of room. */
+/* Tighten the spacing before the toolbar splits into rows. */
+@media (max-width:1140px){
+  :root:not(#a):not(#b):not(#c) #topbar{padding:0 6px;column-gap:6px}
+  :root:not(#a):not(#b):not(#c) #topbar :is(.vt-l,.vt-c,.vt-r){gap:6px}
+  :root:not(#a):not(#b):not(#c) #topbar .dock{gap:4px}
+  :root:not(#a):not(#b):not(#c) #topbar .trns{gap:3px}
+
+}
+@media (max-width:1080px){
+  :root:not(#a):not(#b):not(#c) #topbar .vtabs .vtab-b{padding:0 10px}
+}
+/* Below 1360px File, Track, Return and Apps keep only their icons (the tip still names them),
+   the tempo box drops its BPM word, and the view tabs tighten. */
+@media (max-width:1360px){
+  :root:not(#a):not(#b):not(#c) #topbar :is(#mAddTrack,#mAddReturn,#mApps,#mFile){
+    position:relative;width:32px;padding:0;gap:0;font-size:0;
+  }
+  :root:not(#a):not(#b):not(#c) #topbar #mFile .udot{position:absolute;top:4px;right:4px;margin:0}
+  :root:not(#a):not(#b):not(#c) #topbar .dk.ico{width:32px}
+  :root:not(#a):not(#b):not(#c) #topbar .tbpm{padding:0 6px 0 2px}
+  :root:not(#a):not(#b):not(#c) #topbar .tbpm span{display:none}
+  :root:not(#a):not(#b):not(#c) #topbar .trns .tapb{padding:0 8px}
+  :root:not(#a):not(#b):not(#c) #topbar .vtabs .vtab-b{padding:0 8px;font-size:11.5px}
+}
+/* Below 780px every key shrinks to 28px (.dk's 32px floor goes with it). */
+@media (max-width:780px){
+  :root:not(#a):not(#b):not(#c) #topbar{padding:0 5px;column-gap:4px}
+  :root:not(#a):not(#b):not(#c) #topbar :is(.vt-l,.vt-c,.vt-r){gap:4px}
+  :root:not(#a):not(#b):not(#c) #topbar .dock{height:28px;gap:2px}
+  :root:not(#a):not(#b):not(#c) #topbar :is(.dk.ico,#mAddTrack,#mAddReturn,#mApps,#mFile){width:28px;min-width:28px}
+  :root:not(#a):not(#b):not(#c) #topbar .trns{gap:2px}
+  :root:not(#a):not(#b):not(#c) #topbar .trns .tcirc.dk{width:28px;min-width:28px;height:28px}
+  :root:not(#a):not(#b):not(#c) #topbar .trns .tapb{height:28px;min-width:0;padding:0 6px}
+  :root:not(#a):not(#b):not(#c) #topbar .tbpm{height:28px;padding:0 4px 0 0}
+  :root:not(#a):not(#b):not(#c) #topbar .tbpm input{width:32px}
+  :root:not(#a):not(#b):not(#c) #topbar .vtabs.dock{gap:1px}
+  :root:not(#a):not(#b):not(#c) #topbar .vtabs .vtab-b{min-width:0;padding:0 6px;font-size:11px}
+}
+/* Below 700px the last squeeze for 640px windows. */
+@media (max-width:700px){
+  :root:not(#a):not(#b):not(#c) #topbar{padding:0 4px;column-gap:3px}
+  :root:not(#a):not(#b):not(#c) #topbar :is(.vt-l,.vt-c,.vt-r){gap:3px}
+  :root:not(#a):not(#b):not(#c) #topbar .dock{gap:1px}
+  :root:not(#a):not(#b):not(#c) #topbar .trns{gap:1px}
+  :root:not(#a):not(#b):not(#c) #topbar .trns .tapb{padding:0 5px}
+  :root:not(#a):not(#b):not(#c) #topbar .tbpm input{width:30px}
+  :root:not(#a):not(#b):not(#c) #topbar .vtabs .vtab-b{padding:0 5px;font-size:10.5px}
+}
+
+/* ---------------------------------------------------------------- 2. Status bar: flat, one hairline above */
+/* Always exactly 28px and one row: base.css lets it wrap and grow to 34px below 720px,
+   which pushed the whole window up and down as it resized. */
+:root:not(#a):not(#b):not(#c) .mstat{
+  box-sizing:border-box;height:28px;min-height:28px;max-height:28px;flex-wrap:nowrap;margin-top:0;padding:0 8px 0 6px;gap:4px;
+  border-top:1px solid var(--edge);background:var(--mantle);font-size:12px;color:var(--st0);
+}
+/* In/Out, Sends, Returns, Mixer and Effort only change the Session strips (dock.js sets
+   classes on #v-mixer), so they leave the bar on Arrange, Clips and Patchbay. The bar's
+   height is fixed above, and the hint or the right-hand name takes the room. */
+:root:not(#a):not(#b):not(#c) #shell:not(:has(#topbar .vtab-b.on[data-t="session"])) #viewToggles{display:none}
+:root:not(#a):not(#b):not(#c) #shell:not(:has(#topbar .vtab-b.on[data-t="session"])) .mstat .ms-r{margin-left:auto}
+@media (max-width:720px){
+  :root:not(#a):not(#b):not(#c) .mstat{padding:0 6px 0 4px}
+  :root:not(#a):not(#b):not(#c) .vts .vtb{padding:0 6px}
+}
+:root:not(#a):not(#b):not(#c) .mstat :is(.sbi,.sbb){
+  height:22px;padding:0 8px;border:var(--edge-width) solid transparent!important;border-radius:5px;
+  background:transparent!important;color:var(--st1);font-size:12px;box-shadow:none;
+}
+:root:not(#a):not(#b):not(#c) .mstat :is(.sbi:hover,.sbb:is(:hover,:focus-visible,[aria-expanded="true"])){
+  background:linear-gradient(var(--ch-hov),var(--ch-hov)) padding-box,var(--grad) border-box!important;color:var(--text);
+}
+:root:not(#a):not(#b):not(#c) .mstat #mHint{font-size:12px;line-height:13px;max-height:26px;color:var(--st0)}
+/* Below 1300px one line of help is enough in a 28px bar. */
+@media (max-width:1300px){:root:not(#a):not(#b):not(#c) .mstat #mHint{-webkit-line-clamp:1;line-height:28px;max-height:28px}}
+:root:not(#a):not(#b):not(#c) .mstat .ms-r{font-size:12px}
+/* The view toggles: a flat segmented row, the shown parts filled. */
+:root:not(#a):not(#b):not(#c) .vts{gap:5px;padding:2px;border-radius:6px;background:var(--ch-well)}
+:root:not(#a):not(#b):not(#c) .vts .vtb{
+  height:20px;padding:0 8px;border:var(--edge-width) solid transparent!important;border-radius:4px;
+  background:transparent!important;color:var(--o1);font-size:11.5px;font-weight:600;
+}
+:root:not(#a):not(#b):not(#c) .vts .vtb:is(:hover,:focus-visible){
+  background:linear-gradient(var(--ch-hov),var(--ch-hov)) padding-box,var(--grad) border-box!important;color:var(--text);
+}
+:root:not(#a):not(#b):not(#c) .vts .vtb[aria-pressed="true"]{background:var(--ac) border-box!important;color:var(--crust)}
+:root:not(#a):not(#b):not(#c) .vts .vtb[aria-pressed="true"]:is(:hover,:focus-visible){
+  background:linear-gradient(var(--ac),var(--ac)) padding-box,var(--grad) border-box!important;
+}
+
+/* ---------------------------------------------------------------- 3. Browser: a flat list */
+:root:not(#a):not(#b):not(#c) #browser{border:1px solid var(--edge)!important;background:var(--mantle) padding-box!important}
+:root:not(#a):not(#b):not(#c) #browser:has(.bgrip:is(:hover,:focus-visible)),
+:root:not(#a):not(#b):not(#c) #work.drag #browser{
+  border-color:transparent!important;background:linear-gradient(var(--mantle),var(--mantle)) padding-box,var(--grad) border-box!important;
+}
+:root:not(#a):not(#b):not(#c) #browser .bbody{padding:10px 10px 8px}
+:root:not(#a):not(#b):not(#c) #b-plugins:not([hidden]){gap:6px}
+/* The folded 44px rail: one centred column of 32px keys at the same 6px top as the strip
+   headers, flat at rest, the tab it reopens on marked by the accent colour. */
+:root:not(#a):not(#b):not(#c) #browser.shut .brail{gap:4px;padding:6px 0;width:100%;box-sizing:border-box}
+:root:not(#a):not(#b):not(#c) #browser .brail .icob{
+  width:32px;height:32px;padding:0;display:inline-flex;align-items:center;justify-content:center;
+  border-color:transparent!important;background:transparent!important;border-radius:6px;color:var(--st1);
+}
+:root:not(#a):not(#b):not(#c) #browser .brail .icob svg.i{width:16px;height:16px}
+:root:not(#a):not(#b):not(#c) #browser .brail .icob.cur{color:var(--ac)}
+:root:not(#a):not(#b):not(#c) #browser .brail .icob:is(:hover,:focus-visible){
+  background:linear-gradient(var(--ch-hov),var(--ch-hov)) padding-box,var(--grad) border-box!important;color:var(--text);
+}
+/* Narrow windows (base.css pins the panel to 44px below 960px but only drew the rail once
+   folded, so an open browser was an empty strip that could never open). Below 960px the
+   folded rail holds its place, and the open browser lies over the mixer instead of eating it,
+   the same as base.css already does below 860px. */
+@media (max-width:960px){
+  :root:not(#a):not(#b):not(#c) #browser:not(.shut){
+    position:absolute;z-index:60;left:0;top:0;bottom:0;width:min(var(--br-w,380px),calc(100% - 20px))!important;
+    box-shadow:0 12px 36px color-mix(in srgb,var(--crust) 45%,transparent);
+  }
+  :root:not(#a):not(#b):not(#c) #browser.narrow:not(.shut){width:44px!important}
+  :root:not(#a):not(#b):not(#c) #browser:not(.shut) .bbody{display:block!important}
+  :root:not(#a):not(#b):not(#c) #browser:not(.shut):has(#b-plugins:not([hidden])) .bbody{display:flex!important}
+  :root:not(#a):not(#b):not(#c) #browser:not(.shut) .bgrip{display:block!important}
+  :root:not(#a):not(#b):not(#c) #work:has(#browser:not(.shut)) #main{margin-left:54px}
+}
+/* Search boxes: a flat dark well, the edge only on hover or while typing. */
+:root:not(#a):not(#b):not(#c) :is(.plq,.menu) .in{
+  height:30px;border-color:transparent!important;border-radius:6px;background:var(--ch-well) padding-box!important;
+}
+:root:not(#a):not(#b):not(#c) :is(.plq,.menu) .in:is(:hover,:focus){
+  background:linear-gradient(var(--ch-well),var(--ch-well)) padding-box,var(--grad) border-box!important;
+}
+:root:not(#a):not(#b):not(#c) #browser .bhint{font-size:12px;color:var(--st0)}
+:root:not(#a):not(#b):not(#c) #browser .plfoot{padding-top:6px;border-top:1px solid var(--ch-sep);font-size:12px}
+:root:not(#a):not(#b):not(#c) #browser .plfoot .btn{height:24px;border-color:transparent!important;background:transparent!important;border-radius:6px}
+:root:not(#a):not(#b):not(#c) #browser .plfoot .btn:is(:hover,:focus-visible){
+  background:linear-gradient(var(--ch-hov),var(--ch-hov)) padding-box,var(--grad) border-box!important;
+}
+
+/* ---------------------------------------------------------------- 5. Plug-in rows (Browser and any other list plugins.js builds) */
+:root:not(#a):not(#b):not(#c) .plr{
+  height:24px;gap:6px;border:var(--edge-width) solid transparent!important;border-radius:5px;
+  background:transparent!important;font-size:12px;
+}
+:root:not(#a):not(#b):not(#c) .plr+.plr{margin-block-start:1px}
+:root:not(#a):not(#b):not(#c) .plr.fold.top:not(:first-child){margin-block-start:8px}
+:root:not(#a):not(#b):not(#c) .plr.fold.top .nm{font-size:11px;letter-spacing:.6px;color:var(--o1)}
+:root:not(#a):not(#b):not(#c) .plr small{font-variant-numeric:tabular-nums;color:var(--o1)}
+:root:not(#a):not(#b):not(#c) .plr:not(.note,.cur):hover{background:var(--ch-hov)!important}
+:root:not(#a):not(#b):not(#c) .plr:not(.note,.cur):focus-visible{
+  background:linear-gradient(var(--ch-hov),var(--ch-hov)) padding-box,var(--grad) border-box!important;
+}
+:root:not(#a):not(#b):not(#c) .plr.cur{background:var(--ac) border-box!important;color:var(--crust)}
+:root:not(#a):not(#b):not(#c) .plr.cur:focus-visible{background:linear-gradient(var(--ac),var(--ac)) padding-box,var(--grad) border-box!important}
+:root:not(#a):not(#b):not(#c) .plr.cur :is(.nm,small,.cv,.fav,.add){color:var(--crust)}
+:root:not(#a):not(#b):not(#c) .plr.cur.fold.top .nm{color:var(--crust)}
+:root:not(#a):not(#b):not(#c) .plr :is(.add,.fav){border-color:transparent!important;background:transparent!important;border-radius:5px}
+:root:not(#a):not(#b):not(#c) .plr :is(.add,.fav):is(:hover,:focus-visible){
+  background:linear-gradient(var(--ch-hov),var(--ch-hov)) padding-box,var(--grad) border-box!important;color:var(--text);
+}
+:root:not(#a):not(#b):not(#c) .plr .fav.on{color:var(--yellow)}
+:root:not(#a):not(#b):not(#c) .plr.cur .fav.on{color:var(--crust)}
+:root:not(#a):not(#b):not(#c) .plr.note{color:var(--o1)}
+
+/* ---------------------------------------------------------------- 4. Tab rows and segmented switches */
+:root:not(#a):not(#b):not(#c) :is(.dtabs,.seg){gap:2px;padding:2px;border-radius:8px;background:var(--ch-well)}
+:root:not(#a):not(#b):not(#c) :is(.dtabs .dtab,.seg button){
+  height:24px;padding:0 10px;border:var(--edge-width) solid transparent!important;border-radius:6px;
+  background:transparent!important;color:var(--st0);font-size:12px;font-weight:600;
+}
+:root:not(#a):not(#b):not(#c) :is(.dtabs .dtab,.seg button):is(:hover,:focus-visible):not(:disabled,[aria-disabled="true"],.on,[aria-selected="true"],[aria-pressed="true"],[aria-checked="true"]){
+  background:linear-gradient(var(--ch-hov),var(--ch-hov)) padding-box,var(--grad) border-box!important;color:var(--text);
+}
+:root:not(#a):not(#b):not(#c) :is(.dtabs .dtab,.seg button):is(.on,[aria-selected="true"],[aria-pressed="true"],[aria-checked="true"]){
+  background:var(--ac) border-box!important;color:var(--crust);
+}
+:root:not(#a):not(#b):not(#c) :is(.dtabs .dtab,.seg button):is(.on,[aria-selected="true"],[aria-pressed="true"],[aria-checked="true"]):is(:hover,:focus-visible){
+  background:linear-gradient(var(--ac),var(--ac)) padding-box,var(--grad) border-box!important;color:var(--crust);
+}
+
+/* ---------------------------------------------------------------- 4. Menus: opaque Mocha, flat rows */
+:root:not(#a):not(#b):not(#c) .menu{gap:1px}
+:root:not(#a):not(#b):not(#c) .menu button{
+  min-height:28px;padding:3px 10px;border:var(--edge-width) solid transparent!important;border-radius:6px;
+  background:transparent!important;font-size:12.5px;
+}
+:root:not(#a):not(#b):not(#c) .menu button:is(:hover,.act):not(:disabled){background:var(--ch-hov)!important}
+:root:not(#a):not(#b):not(#c) .menu button:focus-visible{
+  background:linear-gradient(var(--ch-hov),var(--ch-hov)) padding-box,var(--grad) border-box!important;
+}
+:root:not(#a):not(#b):not(#c) .menu button.on{color:var(--ac)}
+:root:not(#a):not(#b):not(#c) .menu button.bad{color:var(--red)}
+:root:not(#a):not(#b):not(#c) .menu button.bad:is(:hover,.act){background:color-mix(in srgb,var(--red) 16%,var(--mantle))!important}
+:root:not(#a):not(#b):not(#c) .menu .sep{margin:3px 6px;background:var(--ch-sep)}
+:root:not(#a):not(#b):not(#c) .menu .g{padding:6px 10px 2px}
+
+/* ---------------------------------------------------------------- 6. Panel frames: one crisp 1px edge */
+/* The top bar, the Browser, the bottom dock and the status bar all draw the same 1px line in the same
+   colour, so no panel looks heavier or edgeless beside another. The dock's open tab is rounded to match
+   the frame's inner curve, so no square corner pokes past the rounded one. */
+:root:not(#a):not(#b):not(#c) #v-mixer #devPanel.devp{border-width:1px!important;background-clip:padding-box}
+:root:not(#a):not(#b):not(#c) #v-mixer #devPanel.devp .devh{border-bottom:1px solid var(--ch-sep)}
+:root:not(#a):not(#b):not(#c) #v-mixer #devPanel.devp>.devh{border-radius:calc(var(--r-box) - 1px) calc(var(--r-box) - 1px) 0 0}
+:root:not(#a):not(#b):not(#c) #v-mixer #devPanel.devp>.devb:not([hidden]){border-radius:0 0 calc(var(--r-box) - 1px) calc(var(--r-box) - 1px)}
+
+/* ---------------------------------------------------------------- 7. Scrollbars: the blue to mauve thumb everywhere */
+/* In WebView2 any scrollbar-width other than auto, or any scrollbar-color, swaps the bar for Windows'
+   plain grey one with arrow buttons and drops the ::-webkit-scrollbar look (mixer.css asks for thin on
+   the session strips). Hold every scroller on auto here; only the Preferences tab row keeps its hidden bar. */
+:root:not(#a):not(#b):not(#c),
+:root:not(#a):not(#b):not(#c) :not(.ptabs){scrollbar-width:auto;scrollbar-color:auto}
+/* The thumb: a rounded pill, blue to mauve top to bottom, left to right when sideways. Widths stay
+   with base.css (the 6px slot lists keep their slim thumb). */
+:root:not(#a):not(#b):not(#c)::-webkit-scrollbar-thumb,
+:root:not(#a):not(#b):not(#c) ::-webkit-scrollbar-thumb{
+  border-style:solid;border-color:transparent;border-radius:999px;
+  background:linear-gradient(180deg,var(--ac),var(--ac2)) padding-box;
+}
+:root:not(#a):not(#b):not(#c)::-webkit-scrollbar-thumb:horizontal,
+:root:not(#a):not(#b):not(#c) ::-webkit-scrollbar-thumb:horizontal{background:linear-gradient(90deg,var(--ac),var(--ac2)) padding-box}
+/* Under the pointer the thumb brightens a touch as well as thickening. */
+:root:not(#a):not(#b):not(#c)::-webkit-scrollbar-thumb:is(:hover,:active),
+:root:not(#a):not(#b):not(#c) ::-webkit-scrollbar-thumb:is(:hover,:active){
+  background:linear-gradient(180deg,color-mix(in srgb,var(--ac) 82%,#fff),color-mix(in srgb,var(--ac2) 82%,#fff)) padding-box;
+}
+:root:not(#a):not(#b):not(#c)::-webkit-scrollbar-thumb:horizontal:is(:hover,:active),
+:root:not(#a):not(#b):not(#c) ::-webkit-scrollbar-thumb:horizontal:is(:hover,:active){
+  background:linear-gradient(90deg,color-mix(in srgb,var(--ac) 82%,#fff),color-mix(in srgb,var(--ac2) 82%,#fff)) padding-box;
+}
+:root:not(#a):not(#b):not(#c)::-webkit-scrollbar-button,
+:root:not(#a):not(#b):not(#c) ::-webkit-scrollbar-button{display:none}
+:root:not(#a):not(#b):not(#c)::-webkit-scrollbar-corner,
+:root:not(#a):not(#b):not(#c) ::-webkit-scrollbar-corner{background:transparent}
+
+/* The shell keeps three groups on one row. A stable centre leaves transport
+   and view shortcuts in the same place as the window gets wider. */
+:root:not(#a):not(#b):not(#c) #topbar {
+  height: 46px;
+  border: var(--edge-width) solid var(--edge);
+  border-radius: var(--r-box);
+}
+:root:not(#a):not(#b):not(#c) #topbar :is(.dk,.icob) {
+  border-radius: max(3px, calc(var(--r-box) - 5px));
+}
+:root:not(#a):not(#b):not(#c) #topbar .trns {
+  height: 32px;
+  padding: 1px 3px;
+  gap: 2px;
+  background: var(--crust);
+  border-radius: var(--r-box);
+}
+:root:not(#a):not(#b):not(#c) #topbar #mRun:not([aria-pressed="true"]) { color: var(--green); }
+:root:not(#a):not(#b):not(#c) #topbar .trns .tbpm {
+  border-inline-start: var(--edge-width) solid var(--edge);
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+  height: 26px;
+  margin-inline-start: 2px;
+}
+:root:not(#a):not(#b):not(#c) #topbar .trns .tbpm:is(:hover,:focus-within) {
+  border-inline-start-color: transparent;
+}
+:root:not(#a):not(#b):not(#c) #topbar .vtabs.dock {
+  height: 32px;
+  border-radius: var(--r-box);
+}
+:root:not(#a):not(#b):not(#c) #topbar :is(.vtab-b.on,.btab[aria-selected="true"],#mapBtn[aria-pressed="true"],#brFold[aria-expanded="true"]) {
+  border-color: var(--lavender)!important;
+  background: var(--crust) padding-box!important;
+  color: var(--text);
+}
+:root:not(#a):not(#b):not(#c) #topbar :is(.vtab-b.on,.btab[aria-selected="true"],#mapBtn[aria-pressed="true"],#brFold[aria-expanded="true"]):is(:hover,:focus-visible) {
+  border-color: transparent!important;
+  background: linear-gradient(var(--crust),var(--crust)) padding-box,var(--grad) border-box!important;
+}
+:root:not(#a):not(#b):not(#c) #topbar .trns :is(#mRun,#mRec)[aria-pressed="true"] {
+  --transport-on: var(--green);
+  border-color: var(--transport-on)!important;
+  background: var(--crust) padding-box!important;
+  color: var(--transport-on);
+}
+:root:not(#a):not(#b):not(#c) #topbar .trns #mRec[aria-pressed="true"] { --transport-on: var(--red); }
+:root:not(#a):not(#b):not(#c) #topbar .trns #mRec[aria-pressed="true"] .rd { background: var(--red); }
+:root:not(#a):not(#b):not(#c) #topbar .trns :is(#mRun,#mRec)[aria-pressed="true"]:is(:hover,:focus-visible) {
+  border-color: transparent!important;
+  background: linear-gradient(var(--crust),var(--crust)) padding-box,var(--grad) border-box!important;
+}
+@media (max-width: 780px) {
+  :root:not(#a):not(#b):not(#c) #topbar .trns { height: 30px; padding-inline: 1px; }
+  :root:not(#a):not(#b):not(#c) #topbar .vtabs.dock { height: 30px; }
+}
+
+/* A quiet utility row, with the selected track channel colour at its end. */
+:root:not(#a):not(#b):not(#c) #stbar {
+  height: 32px;
+  min-height: 32px;
+  max-height: 32px;
+  padding-block: 0;
+  padding-inline: 8px;
+  border-top-width: var(--edge-width);
+}
+:root:not(#a):not(#b):not(#c) #stbar .ms-r {
+  flex: 0 1 auto;
+  padding-inline-start: 8px;
+  border-inline-start: 1px solid var(--edge);
+}
+:root:not(#a):not(#b):not(#c) #stbar .vts {
+  border-radius: var(--r-box);
+  padding: 2px 3px;
+  background: var(--crust);
+}
+:root:not(#a):not(#b):not(#c) #stbar .vtb {
+  height: 22px;
+  border-radius: max(3px, calc(var(--r-box) - 6px));
+}
+:root:not(#a):not(#b):not(#c) #stbar .vtb[aria-pressed="true"] {
+  border-color: var(--edge)!important;
+  background: transparent!important;
+  color: var(--text);
+}
+:root:not(#a):not(#b):not(#c) #stbar .vtb[aria-pressed="true"]:is(:hover,:focus-visible) {
+  border-color: transparent!important;
+  background: linear-gradient(var(--crust),var(--crust)) padding-box,var(--grad) border-box!important;
+}
+
+/* Search and preview stay above the scrolling results. Group separators
+   make the three different kinds of results easy to find in a long list. */
+:root:not(#a):not(#b):not(#c) #browser {
+  border-width: var(--edge-width)!important;
+  border-radius: var(--r-box);
+}
+:root:not(#a):not(#b):not(#c) #browser .bbody { padding: 10px 10px 8px; }
+:root:not(#a):not(#b):not(#c) #b-plugins:not([hidden]) { gap: 8px; }
+:root:not(#a):not(#b):not(#c) #browser :is(.plq,.btbar) .in {
+  height: 34px;
+  border-color: var(--edge)!important;
+  border-radius: 999px;
+  background: var(--crust) padding-box!important;
+}
+:root:not(#a):not(#b):not(#c) #browser :is(.plq,.btbar) .in:is(:hover,:focus) {
+  border-color: transparent!important;
+  background: linear-gradient(var(--crust),var(--crust)) padding-box,var(--grad) border-box!important;
+}
+:root:not(#a):not(#b):not(#c) #browser .pvrow {
+  min-height: 25px;
+  padding-inline: 5px 1px;
+}
+:root:not(#a):not(#b):not(#c) #browser .bhint {
+  margin-inline: 5px;
+  line-height: 1.4;
+}
+:root:not(#a):not(#b):not(#c) #browser .pltree {
+  border-top: 1px solid var(--ch-sep);
+  padding-block-start: 4px;
+  scrollbar-gutter: stable;
+}
+:root:not(#a):not(#b):not(#c) #browser .plr {
+  height: 26px;
+  border-radius: max(3px, calc(var(--r-box) - 5px));
+}
+:root:not(#a):not(#b):not(#c) #browser .plr.fold.top {
+  height: 28px;
+}
+:root:not(#a):not(#b):not(#c) #browser .plr.fold.top .nm {
+  color: var(--st1);
+}
+:root:not(#a):not(#b):not(#c) #browser .plr.fold.top:not(:first-child) {
+  margin-block-start: 10px;
+}
+:root:not(#a):not(#b):not(#c) #browser .plr.cur {
+  border-color: var(--lavender)!important;
+  background: transparent!important;
+  color: var(--text);
+}
+:root:not(#a):not(#b):not(#c) #browser .plr.cur:is(:hover,:focus-visible) {
+  border-color: transparent!important;
+  background: linear-gradient(var(--mantle),var(--mantle)) padding-box,var(--grad) border-box!important;
+}
+:root:not(#a):not(#b):not(#c) #browser .plr.cur :is(.nm,.cv,.fav,.add) { color: inherit; }
+:root:not(#a):not(#b):not(#c) #browser .plr.cur small { color: var(--st1); }
+:root:not(#a):not(#b):not(#c) #browser .plr.cur .fav.on { color: var(--yellow); }
+:root:not(#a):not(#b):not(#c) #browser .plfoot {
+  padding-block-start: 8px;
+  padding-inline-start: 5px;
+}
+:root:not(#a):not(#b):not(#c) #browser .plfoot .btn {
+  height: 26px;
+  border-color: var(--edge)!important;
+  border-radius: 999px;
+}
+:root:not(#a):not(#b):not(#c) #browser .plfoot .btn:is(:hover,:focus-visible) {
+  border-color: transparent!important;
+}
+:root:not(#a):not(#b):not(#c) #browser .brail .icob.cur {
+  border-color: var(--lavender)!important;
+}
+:root:not(#a):not(#b):not(#c) #browser .brail .icob.cur:is(:hover,:focus-visible) {
+  border-color: transparent!important;
+}
+#browser .plr.fold:not(.top) { min-height: 26px; height: auto; }
+#browser .plr.fold:not(.top) .nm { white-space: normal; line-height: 16px; }
+
+/* Keep transport and view switches together when the side groups need another row. */
+:root:not(#a):not(#b):not(#c) #topbar .tread[hidden] { display: none; }
+:root:not(#a):not(#b):not(#c) #topbar .set-actions {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  padding-inline: 3px;
+  border-inline: 1px solid var(--ch-sep);
+}
+:root:not(#a):not(#b):not(#c) #topbar .set-actions .i { width: 16px; height: 16px; }
+:root:not(#a):not(#b):not(#c) #topbar .trns .tcirc svg.i { width: 20px; height: 20px; }
+:root:not(#a):not(#b):not(#c) #topbar .trns .tcirc:not(:disabled) { background: var(--s0) padding-box!important; }
+:root:not(#a):not(#b):not(#c) #topbar .trns .tcirc:not(:disabled):is(:hover,:focus-visible) {
+  background: linear-gradient(var(--s0),var(--s0)) padding-box,var(--grad) border-box!important;
+}
+:root:not(#a):not(#b):not(#c) #topbar .trns #mRec[aria-pressed="true"] {
+  border-color: var(--red)!important;
+  background: color-mix(in srgb,var(--red) 14%,var(--crust)) padding-box!important;
+}
+:root:not(#a):not(#b):not(#c) #topbar .vtabs .vtab-b.on {
+  background: color-mix(in srgb,var(--lavender) 17%,var(--crust)) padding-box!important;
+}
+:root:not(#a):not(#b):not(#c) #browser .plr.fold.top {
+  background: color-mix(in srgb,var(--lavender) 8%,var(--mantle)) padding-box;
+}
+:root:not(#a):not(#b):not(#c) #stbar .vtb[aria-pressed="true"] {
+  background: color-mix(in srgb,var(--lavender) 14%,var(--crust)) padding-box!important;
+}
+@media (max-width: 1000px) {
+  :root:not(#a):not(#b):not(#c) #topbar {
+    height: auto;
+    grid-template-columns: minmax(max-content,1fr) max-content;
+    grid-template-areas: "l r" "c c";
+    padding-block: 5px;
+    row-gap: 4px;
+  }
+  :root:not(#a):not(#b):not(#c) #topbar .vt-c { justify-content: flex-start; }
+}
+@media (max-width: 680px) {
+  :root:not(#a):not(#b):not(#c) #stbar .ms-r { max-width: 80px; }
+  :root:not(#a):not(#b):not(#c) #stbar :is(.sbi,.sbb,.vtb) { padding-inline: 4px; }
+}

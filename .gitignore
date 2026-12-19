@@ -1,0 +1,5 @@
+target/
+/packaging/stage/
+/packaging/out/
+*.bak-*
+*.log

@@ -1,0 +1,362 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Etcher Audio Router</title>
+<script>if (window.ipc) document.documentElement.classList.add('shell'); if (/[?&]popup=1\b/.test(location.search)) document.documentElement.classList.add('popup'); if (/[?&]bubble=1\b/.test(location.search)) document.documentElement.classList.add('bubble');</script>
+<link rel="stylesheet" href="/css/base.css">
+<link rel="stylesheet" href="/css/arrange.css">
+<link rel="stylesheet" href="/css/chrome.css">
+<link rel="stylesheet" href="/css/mixer.css">
+<link rel="stylesheet" href="/css/devices.css">
+<link rel="stylesheet" href="/css/views.css">
+<link rel="stylesheet" href="/css/overlays.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="var(--ac)"/><stop offset="1" stop-color="var(--ac2)"/></linearGradient>
+    <symbol id="logo" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="url(#lg)"/><rect x="8" y="15.4" width="3.8" height="8.9" rx="1.2" fill="var(--crust)"/><rect x="14.1" y="8.3" width="3.8" height="16" rx="1.2" fill="var(--crust)"/><rect x="20.2" y="12.2" width="3.8" height="12.1" rx="1.2" fill="var(--crust)"/></symbol>
+  </defs>
+</svg>
+<div class="rz" data-dir="n"></div><div class="rz" data-dir="s"></div><div class="rz" data-dir="e"></div><div class="rz" data-dir="w"></div>
+<div class="rz" data-dir="ne"></div><div class="rz" data-dir="nw"></div><div class="rz" data-dir="se"></div><div class="rz" data-dir="sw"></div>
+
+<div id="app">
+  <header id="cap">
+    <svg class="i logo"><use href="#logo"/></svg>
+    <span class="t">Etcher Audio Router</span>
+    <div class="wb">
+      <button data-w="min" aria-label="Minimise"><svg class="i" viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+      <button data-w="max" aria-label="Maximise"><svg class="i" viewBox="0 0 24 24"><rect width="14" height="14" x="5" y="5" rx="2"/></svg></button>
+      <button data-w="close" class="x" aria-label="Close"><svg class="i" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+    </div>
+  </header>
+  <div id="shell">
+    <div id="topbar" class="vtab">
+      <div class="vt-l">
+        <div class="dock" id="brDock">
+        <button class="dk ico" id="brFold" type="button" aria-expanded="true" aria-controls="browser" aria-label="Hide Browser" data-tip="Hide Browser (Ctrl+Alt+B)"><svg class="i s" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18M16 15l-3-3 3-3"/></svg></button>
+        <div class="dkgrp" id="brTabs" role="tablist" aria-label="Browser">
+          <button class="btab dk ico" type="button" data-b="plugins" role="tab" aria-selected="false" aria-label="Plug-ins" aria-controls="b-plugins" data-tip="Plug-ins"><svg class="i s" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22v-5M9 8V2M15 8V2M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8z"/></svg></button>
+          <button class="btab dk ico" type="button" data-b="midi" role="tab" aria-selected="false" aria-label="MIDI" aria-controls="b-midi" data-tip="MIDI Keys"><svg class="i s" viewBox="0 0 24 24" aria-hidden="true"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="M6 4v9M10 4v9M14 4v9M18 4v9"/></svg></button>
+        </div>
+        <button class="dk" id="mFile" type="button" aria-label="File menu" aria-haspopup="menu" aria-expanded="false" data-tip="File"><svg class="i s" viewBox="0 0 24 24"><path d="M4 20h16a1 1 0 0 0 1-1V8a1 1 0 0 0-1-1h-8l-2-3H4a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1z"/></svg>File<i class="udot" aria-hidden="true"></i></button>
+        <div class="dkgrp set-actions" role="group" aria-label="Set actions">
+          <button class="dk ico" id="mOpenSet" type="button" aria-label="Open set" data-tip="Open Set (Ctrl+O)"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17V6a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v2M3 17l3-6h16l-3 8H5a2 2 0 0 1-2-2Z"/></svg></button>
+          <button class="dk ico" id="mSaveSet" type="button" aria-label="Save set" data-tip="Save Set (Ctrl+S)"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h12l4 4v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z"/><path d="M7 3v6h10V3M7 21v-7h10v7"/></svg></button>
+          <button class="dk ico" id="mUndo" type="button" aria-label="Undo" data-tip="Undo (Ctrl+Z)"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5-5 5 5 5M3 10h11a5 5 0 0 1 0 10h-3"/></svg></button>
+          <button class="dk ico" id="mRedo" type="button" aria-label="Redo" data-tip="Redo (Ctrl+Y)"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m16 5 5 5-5 5m5-5H10a5 5 0 0 0 0 10h3"/></svg></button>
+        </div>
+        <button class="dk ico" id="prefBtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="prefs" aria-label="Settings" data-tip="Settings (Ctrl+,)"><svg class="i s" viewBox="0 0 24 24"><path d="M20 7h-9M14 17H5"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/></svg></button>
+        </div>
+      </div>
+      <div class="vt-c">
+        <div class="trns dock" role="group" aria-label="Transport">
+          <button class="tcirc dk play" id="mRun" type="button" aria-label="Play recording" aria-pressed="false" data-tip="Play recording"><svg class="i s" viewBox="0 0 24 24"><path d="M7.5 5v14l11-7z" stroke-linejoin="round"/></svg></button>
+          <button class="tcirc dk stop" id="mStop" type="button" aria-label="Stop recording and playback" data-tip="Stop"><svg class="i s" viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="1.5"/></svg></button>
+          <button class="tcirc dk rec" id="mRec" type="button" aria-label="Start recording" aria-pressed="false" data-tip="Record"><i class="rd"></i></button>
+          <button class="dk tapb" id="mTap" type="button" aria-label="Tap tempo" data-tip="Tap tempo">Tap</button>
+        </div>
+        <div class="vtabs dock" role="tablist" aria-label="Mixer views">
+          <button class="vtab-b dk on" type="button" data-t="session" role="tab" aria-selected="true" data-tip="Session (Tab)">Session</button>
+          <button class="vtab-b dk" type="button" data-t="arr" role="tab" aria-selected="false" data-tip="Arrangement (Tab)">Arrange</button>
+          <button class="vtab-b dk" type="button" data-t="clip" role="tab" aria-selected="false" data-tip="Clips">Clips</button>
+          <button class="vtab-b dk" type="button" data-t="patch" role="tab" aria-selected="false" data-tip="Patchbay">Patchbay</button>
+        </div>
+      </div>
+      <div class="vt-r">
+        <div class="dock" id="addDock" role="group" aria-label="Add and app volumes">
+        <button class="dk" type="button" id="mAddTrack" aria-label="Insert track" data-tip="Insert Track (Ctrl+T)"><svg class="i s" viewBox="0 0 24 24"><path d="M4 6h9M4 12h6M4 18h9M17 8v8M13 12h8"/></svg>Track</button>
+        <button class="dk" type="button" id="mAddReturn" aria-label="Insert return track" data-tip="Insert Return Track (Ctrl+Alt+T)"><svg class="i s" viewBox="0 0 24 24"><path d="M11 5 4 12l7 7M4 12h10a6 6 0 0 1 6 6"/></svg>Return</button>
+        <button class="dk" id="mApps" type="button" aria-label="App volumes" aria-haspopup="dialog" aria-expanded="false" aria-controls="appsPop" data-tip="App Volumes (Ctrl+Alt+A)"><svg class="i s" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M8 7v10M12 11v6M16 9v8"/></svg>Apps</button>
+        </div>
+        <div class="tread" hidden><b id="mTitle">Mixer is off</b><small id="mSub">Start it to play your tracks.</small></div>
+        <button class="icob" id="mapBtn" type="button" aria-label="MIDI Map" aria-pressed="false" aria-controls="browser" data-tip="MIDI Map (Ctrl+M)"><svg class="i s" viewBox="0 0 24 24" aria-hidden="true"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="M6 4v9M10 4v9M14 4v9M18 4v9"/></svg></button>
+      </div>
+    </div>
+    <div id="work">
+      <aside id="browser" aria-label="Browser">
+        <nav class="brail" id="brRail" aria-label="Browser">
+          <button class="icob" type="button" data-b="plugins" aria-label="Plug-ins" data-tip="Plug-ins"><svg class="i s" viewBox="0 0 24 24"><path d="M12 22v-5M9 8V2M15 8V2M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8z"/></svg></button>
+          <button class="icob" type="button" data-b="midi" aria-label="MIDI" data-tip="MIDI Keys"><svg class="i s" viewBox="0 0 24 24"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="M6 4v9M10 4v9M14 4v9M18 4v9"/></svg></button>
+        </nav>
+        <div class="bbody">
+          <div class="bpane" id="b-plugins" role="tabpanel" hidden>
+            <div class="plq"><svg class="i s" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg><input class="in" id="plQ" type="text" placeholder="Search plug-ins &amp; FX" aria-label="Search effects and plug-ins" spellcheck="false" autocomplete="off"></div>
+            <div class="pvrow" data-tip="Hear a device on the selected track, only on your cue output"><label for="pvOn">Preview listen</label><button class="sw" id="pvOn" type="button" role="switch" aria-checked="false" aria-label="Preview listen"></button></div>
+            <p class="bhint" id="plFor"></p>
+            <div class="pvbar" id="pvBar" role="status" hidden></div>
+            <div class="pltree" id="plTree" role="tree" aria-label="Effects and plug-ins"></div>
+            <div class="plfoot"><span class="muted" id="plCount"></span><button class="btn sm" id="plRescan" type="button" data-tip="Rescan Plug-ins">Rescan</button></div>
+          </div>
+          <div class="bpane" id="b-midi" role="tabpanel" hidden>
+            <p class="bhint">Each key switches a track or effect. A lit dot means on.</p>
+            <div class="bacts"><button class="btn pri" id="btAdd"><svg class="i s" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg>Add a key</button></div>
+        <div class="btst" id="btTop"></div>
+        <div class="btbar"><input class="in" id="btQ" placeholder="Find a key by name, effect or track" aria-label="Find a key" spellcheck="false"><span class="muted" id="btCount"></span></div>
+        <div class="card" id="btList"></div>
+          </div>
+        </div>
+        <div class="bgrip" id="brGrip" role="separator" aria-orientation="vertical" aria-label="Browser width" aria-valuemin="280" aria-valuemax="720" tabindex="0" data-tip="Drag to resize, double-click to reset"></div>
+      </aside>
+      <main id="main">
+      <!-- Session view (Live-style) + patchbay tab -->
+      <section class="view on" id="v-mixer">
+        <div id="sessArea">
+          <div class="card warnbar" id="mErr" hidden><svg class="i" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4M12 17h.01"/></svg><span id="mErrText"></span></div>
+          <div class="sess" data-ctx><div class="lanes" id="lanes"></div><div class="rets" id="retLane"><div class="retstrips" id="retStrips"></div></div><i class="dv-r"></i><div id="masterLane"></div></div>
+          <div class="card devp" id="devPanel" hidden>
+            <div class="dgrip" id="devGrip" role="separator" aria-orientation="horizontal" aria-label="Bottom panel height" aria-valuemin="150" tabindex="0" data-tip="Drag to resize, double-click to reset"></div>
+            <div class="bar devh">
+              <div class="dtabs" role="tablist" aria-label="Bottom panel">
+                <button class="dtab on" data-d="dev" role="tab" aria-selected="true" data-tip="Device View (Shift+Tab)">Devices</button>
+                <button class="dtab" data-d="clip" role="tab" aria-selected="false" data-tip="Clip View (Shift+Tab)">Clip</button>
+              </div>
+              <h2 id="devTitle">Devices</h2>
+              <div id="devFx" class="devfx"></div>
+              <div id="clipFx" class="devfx" hidden></div>
+              <button class="icob" id="devOpt" type="button" aria-label="Panel Options" data-tip="Panel Options"><svg class="i s" viewBox="0 0 24 24"><path d="M20 7h-9M14 17H5"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/></svg></button>
+              <button class="icob" id="devHide" type="button" aria-label="Hide Device View" data-tip="Hide Device View (Ctrl+Alt+4)"><svg class="i s" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
+            </div>
+            <div class="devb" id="devBody" role="tabpanel"></div>
+            <div class="devb clipb" id="clipBody" role="tabpanel" hidden></div>
+          </div>
+          <button class="devshow" id="devShow" type="button" hidden><svg class="i s" viewBox="0 0 24 24"><path d="m18 15-6-6-6 6"/></svg><span id="devShowT">Show devices</span><kbd>Ctrl+Alt+4</kbd></button>
+        </div>
+        <div id="clipArea" hidden>
+          <div class="card clipside" id="clipSide">
+            <div class="bar cliph"><h2>Recordings</h2><small id="clipCount"></small></div>
+            <div class="cliplist" id="clipItems" role="listbox" aria-label="Recordings"></div>
+          </div>
+          <div class="card cliphost" id="clipHost"></div>
+        </div>
+        <div id="arrArea" hidden></div>
+        <div id="patchArea" hidden>
+          <div class="card patchwrap">
+            <div class="bar patchh"><h2>Patchbay</h2><small id="pbSub">Click a cell to enter a level. Drag up or down to change it.</small>
+              <div class="seg" id="pbMode" role="group" aria-label="Patchbay view"><button type="button" data-m="tracks" class="on" aria-pressed="true" data-tip="Tracks">Tracks</button><button type="button" data-m="grid" aria-pressed="false" data-tip="Channels">Channel grid</button></div>
+            </div>
+            <div class="patch" id="patchGrid"></div>
+            <div class="mxwrap" id="mxWrap" hidden>
+              <div class="mxbar" id="mxBar">
+                <button class="btn sm" id="mxAddIn" type="button" aria-haspopup="menu" data-tip="Add Input Device"><svg class="i s" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>Add input</button>
+                <button class="btn sm" id="mxAddOut" type="button" aria-haspopup="menu" data-tip="Add Output Device"><svg class="i s" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>Add output</button>
+                <button class="btn sm" id="mxImport" type="button" data-tip="Import VB-Audio Matrix Routing"><svg class="i s" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>Import Matrix Setup</button>
+                <span class="mxkeys">Click a level to change it.</span>
+              </div>
+              <div class="mxbody" id="mxBody"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      </main>
+    </div>
+    <div id="stbar" class="mstat" aria-live="off">
+      <span class="sbi" id="pill" data-tip="Mixer"><i class="dot" id="pillDot"></i><span id="pillText" class="ell">Mixer off</span></span>
+      <button class="sbb" id="hlBtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="statPop" data-tip="Health (Ctrl+Alt+H)"><i class="dot" id="hlDot"></i><span id="hlText" class="ell">Checking</span></button>
+      <button class="sbb" id="lgBtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="statPop" data-tip="Log (Ctrl+Alt+L)"><svg class="i s" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg><span>Log</span></button>
+      <span id="mHint">Click a track to see its devices. Right-click anything for more.</span>
+      <span class="vts" id="viewToggles" role="group" aria-label="Show or hide parts of every track">
+        <button class="vtb" type="button" data-v="io" aria-pressed="true" data-tip="In/Out (Ctrl+Alt+I)">In/Out</button>
+        <button class="vtb" type="button" data-v="sends" aria-pressed="true" data-tip="Sends (Ctrl+Alt+S)">Sends</button>
+        <button class="vtb" type="button" data-v="rets" aria-pressed="true" data-tip="Returns (Ctrl+Alt+R)">Returns</button>
+        <button class="vtb" type="button" data-v="mix" aria-pressed="true" data-tip="Mixer (Ctrl+Alt+M)">Mixer</button>
+        <button class="vtb" type="button" data-v="perf" aria-pressed="true" data-tip="Effort: CPU use per track">Effort</button>
+      </span>
+      <span class="ms-r"><i id="mSelChip"></i><b id="mSelName">Main</b></span>
+    </div>
+  </div>
+</div>
+<div id="tip"></div>
+<div id="toasts"></div>
+<div id="appsPop" class="pop glass surf" role="dialog" aria-label="App volumes" hidden>
+  <div class="phd"><h2>Apps</h2><div class="seg" id="mxTab" role="tablist" aria-label="App list"><button type="button" data-t="render" role="tab" aria-selected="true" class="on">Outputs</button><button type="button" data-t="capture" role="tab" aria-selected="false">Microphones</button></div><button class="icob" id="appsClose" type="button" aria-label="Close" data-tip="Close (Esc)"><svg class="i s" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>
+  <p class="bhint">Every app on every output. Same changes as Windows.</p>
+  <div class="pbody"><div class="stack" id="mxList"></div>
+  <div class="more"><button class="btn ghost sm" id="mxMore" hidden></button></div></div>
+</div>
+<div id="statPop" class="pop glass surf" role="dialog" aria-label="Health and log" hidden>
+  <div class="phd">
+    <div class="seg" id="stTabs" role="tablist" aria-label="Health and log"><button type="button" data-t="health" role="tab" aria-selected="true" class="on">Health</button><button type="button" data-t="log" role="tab" aria-selected="false">Log</button></div>
+    <span class="grow"></span>
+    <button class="icob" id="statClose" type="button" aria-label="Close" data-tip="Close (Esc)"><svg class="i s" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+  </div>
+  <div class="spane" id="s-health" role="tabpanel">
+    <div class="bar"><small class="dim">Everything Etcher depends on, checked live.</small><span class="grow"></span><button class="btn" id="hlRefresh"><svg class="i s" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>Check again</button></div>
+    <div class="tiles" id="hlTiles"></div>
+    <div class="card" id="hlList"></div>
+  </div>
+  <div class="spane" id="s-log" role="tabpanel" hidden>
+    <div class="bar"><div class="seg" id="lgFilter"><button data-f="all" class="on">All</button><button data-f="warn">Warnings</button><button data-f="error">Errors</button></div><span class="grow"></span><button class="btn" id="lgCopy"><svg class="i s" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>Copy</button><button class="btn" id="lgClear">Clear</button></div>
+    <div class="card log" id="lgList"></div>
+  </div>
+</div>
+<div id="prefs" class="scrim surf" hidden>
+  <div class="dlg glass prefs surf" role="dialog" aria-modal="true" aria-label="Preferences">
+    <div class="ph"><h3>Preferences</h3><button class="icob" id="prClose" type="button" aria-label="Close Preferences" data-tip="Close (Esc)"><svg class="i s" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>
+    <div class="seg ptabs" id="prTabs" role="tablist" aria-label="Preferences">
+      <button type="button" data-p="look" role="tab" aria-selected="true" class="on">Look</button><button type="button" data-p="audio" role="tab" aria-selected="false">Audio</button><button type="button" data-p="plugins" role="tab" aria-selected="false">Plug-ins</button><button type="button" data-p="window" role="tab" aria-selected="false">Window</button><button type="button" data-p="files" role="tab" aria-selected="false">Files</button><button type="button" data-p="about" role="tab" aria-selected="false">About</button>
+    </div>
+    <div class="pb">
+      <div class="ppane" id="p-look" role="tabpanel">
+        <h2>Colours</h2>
+        <div class="card" id="stLook">
+          <div class="row wide"><div class="lbl"><b>Mode</b><small>Dark, light, or follow Windows.</small></div><div class="ctl"><div class="seg" data-set="mode"><button data-v="dark">Dark</button><button data-v="light">Light</button><button data-v="system">Match Windows</button></div></div></div>
+          <div class="sep"></div>
+          <div class="row block"><div class="lbl"><b>Dark theme</b></div></div>
+          <div class="themes" id="thDark"></div>
+          <div class="sep"></div>
+          <div class="row block"><div class="lbl"><b>Light theme</b></div></div>
+          <div class="themes" id="thLight"></div>
+          <div class="sep"></div>
+          <div class="row wide"><div class="lbl"><b>Accent</b><small>Buttons, switches and highlights.</small></div><div class="ctl col"><div class="sws" id="acc1"></div><label class="hexin"><small>Or a colour code</small><i id="hx1"></i><input class="in" data-hex="accent" maxlength="7" spellcheck="false" placeholder="#89b4fa" aria-label="Accent colour code"></label></div></div>
+          <div class="row wide"><div class="lbl"><b>Gradient end</b><small>Where the accent blends to.</small></div><div class="ctl col"><div class="sws" id="acc2"></div><label class="hexin"><small>Or a colour code</small><i id="hx2"></i><input class="in" data-hex="accent2" maxlength="7" spellcheck="false" placeholder="#cba6f7" aria-label="Gradient end colour code"></label></div></div>
+        </div>
+        <h2>Window</h2>
+        <div class="card" id="stGlass">
+          <div class="row wide"><div class="lbl"><b>Window material</b><small id="matNote">The frosted glass behind the window.</small></div><div class="ctl"><div class="seg" id="matSeg" role="group" aria-label="Window material"><button type="button" data-v="acrylic">Glass</button><button type="button" data-v="solid">Solid</button></div></div></div>
+          <div class="row wide"><div class="lbl"><b>Glass tint</b><small>How much colour sits over the glass.</small></div><div class="ctl"><input type="range" min="30" max="100" step="1" data-set="tint" class="rng180"><span class="val num" id="tintVal"></span></div></div>
+        </div>
+        <h2>Shape and text</h2>
+        <div class="card" id="stShape">
+          <div class="row wide"><div class="lbl"><b>Corners</b></div><div class="ctl"><div class="seg" data-set="radius"><button data-v="sharp">Sharp</button><button data-v="soft">Soft</button><button data-v="round">Round</button><button data-v="custom">Custom</button></div></div></div>
+          <div class="row wide"><div class="lbl"><b>Corner size</b><small>Moving it switches Corners to Custom.</small></div><div class="ctl"><input type="range" min="0" max="28" step="1" id="radPx" aria-label="Corner size" class="rng180"><span class="val num" id="radVal"></span></div></div>
+          <div class="row wide"><div class="lbl"><b>Font</b></div><div class="ctl"><div class="seg" data-set="font"><button data-v="mono">FiraCode</button><button data-v="sans">Segoe UI</button><button data-v="custom">Custom</button></div></div></div>
+          <div class="row wide"><div class="lbl"><b>Font name</b><small>Any font on this PC. Typing one switches Font to Custom.</small></div><div class="ctl fontin"><small id="fontNote"></small><input class="in" id="fontName" maxlength="64" spellcheck="false" placeholder="Inter" aria-label="Font name"></div></div>
+          <div class="row wide"><div class="lbl"><b>Text size</b></div><div class="ctl"><input type="range" min="85" max="130" step="5" data-set="scale" class="rng180"><span class="val num" id="scaleVal"></span></div></div>
+          <div class="row wide"><div class="lbl"><b>Spacing</b></div><div class="ctl"><div class="seg" data-set="density"><button data-v="comfy">Roomy</button><button data-v="compact">Compact</button></div></div></div>
+        </div>
+        <h2>Motion</h2>
+        <div class="card" id="stMotion">
+          <div class="row wide"><div class="lbl"><b>Animations</b><small id="moNote">Default follows the Workshop setting shared by all your apps.</small></div><div class="ctl"><div class="seg" id="moOn" role="group" aria-label="Animations"><button type="button" data-v="default">Default</button><button type="button" data-v="1">On</button><button type="button" data-v="0">Off</button></div></div></div>
+          <div class="row wide"><div class="lbl"><b>Style</b><small>How panels, menus and pop-ups open and close.</small></div><div class="ctl"><div class="seg" id="moStyle" role="group" aria-label="Animation style"><button type="button" data-v="default">Default</button><button type="button" data-v="fadeSlide">Fade and slide</button><button type="button" data-v="fade">Fade</button><button type="button" data-v="pop">Pop</button><button type="button" data-v="slide">Slide</button></div></div></div>
+          <div class="row wide"><div class="lbl"><b>Speed</b></div><div class="ctl"><div class="seg" id="moSpeed" role="group" aria-label="Animation speed"><button type="button" data-v="default">Default</button><button type="button" data-v="slow">Slow</button><button type="button" data-v="normal">Normal</button><button type="button" data-v="fast">Fast</button></div></div></div>
+          <div class="sep"></div>
+          <div class="row"><div class="lbl"><b>Reduce motion</b><small>Stops every fade and slide. Turning off animations in Windows does the same.</small></div><div class="ctl"><button class="sw" role="switch" data-set="reduce_motion" aria-label="Reduce motion"></button></div></div>
+        </div>
+      </div>
+      <div class="ppane" id="p-audio" role="tabpanel" hidden>
+        <div class="bar"><small class="dim">Every sound device Windows can see, and which tracks use it.</small><span class="grow"></span><button class="btn" data-open="sound">Windows sound settings</button></div>
+        <h2>Audio engine</h2>
+        <div class="card" id="dvEngine">
+          <div class="row wide"><div class="lbl"><b>Mixer</b><small>Start or stop audio routing separately from recording playback.</small></div><div class="ctl"><button class="btn sm" id="engStart" type="button">Start mixer</button><button class="btn sm" id="engStop" type="button">Stop mixer</button></div></div>
+          <div class="sep"></div>
+          <div class="row wide"><div class="lbl"><b>Windows devices</b><small id="drvNote">Shared: other apps can play too. Exclusive: Etcher alone, less delay.</small></div><div class="ctl"><div class="seg" id="drvSeg" role="group" aria-label="How Etcher uses Windows devices"><button type="button" data-v="shared" data-tip="Shared">Shared</button><button type="button" data-v="exclusive" data-tip="Exclusive">Exclusive</button></div></div></div>
+          <div class="row wide"><div class="lbl"><b>ASIO device for new routes</b><small>Pick your interface, then its inputs in the mixer. Old routes stay.</small></div><div class="ctl" id="asioPicker"></div></div>
+          <div class="row wide"><div class="lbl"><b>Cue output</b><small id="cueNote">Off: Solo silences Main. On: solo plays here; Main keeps going. Includes delay.</small></div><div class="ctl" id="cuePicker"></div></div>
+          <div class="row wide" id="asioRow" hidden><div class="lbl"><b>ASIO device</b><small id="asioNote"></small></div><div class="ctl"><span class="chip num" id="asioDev"></span></div></div>
+          <div class="sep"></div>
+          <div class="row wide"><div class="lbl"><b id="latLbl">Buffer</b><small id="latNote">Lower = less delay. Raise if it crackles. Restart applies it.</small></div><div class="ctl"><input type="range" min="3" max="100" step="1" id="latMs" aria-label="Buffer size" class="rng180"><span class="val num" id="latVal"></span></div></div>
+          <div class="row wide"><div class="lbl"><b>Sample rate</b><small id="rateNote">Each device's rate shows below. Windows sets it per device.</small></div><div class="ctl"><button class="btn" data-open="sound">Change in Windows</button></div></div>
+        </div>
+        <small class="dim" id="etcherDeviceStatus" role="status"></small>
+        <h2>Playing</h2><div class="card" id="dvOut"></div>
+        <h2>Recording</h2><div class="card" id="dvIn"></div>
+      </div>
+      <div class="ppane" id="p-plugins" role="tabpanel" hidden>
+        <div class="bar"><small class="dim" id="pgStatus">Where Etcher looks for your effects and instruments.</small><span class="grow"></span><button class="btn" id="pgRescan" type="button" data-tip="Rescan Plug-ins">Rescan</button></div>
+        <h2>VST3</h2>
+        <div class="card">
+          <div class="row"><div class="lbl"><b>Use VST3 plug-in system folders</b><small id="pgSys">The standard Windows folders for VST3 plug-ins.</small></div><div class="ctl"><button class="sw" role="switch" data-set="vst3_system_folders" aria-label="Use VST3 plug-in system folders"></button></div></div>
+          <div class="sep"></div>
+          <div class="row"><div class="lbl"><b>Use VST3 plug-in custom folder</b><small>One more folder of your own.</small></div><div class="ctl"><button class="sw" role="switch" data-set="vst3_custom_on" aria-label="Use VST3 plug-in custom folder"></button></div></div>
+          <div class="row wide"><div class="lbl"><b>Custom folder</b><small id="pgV3Note"></small></div><div class="ctl path"><code id="pgV3Dir"></code><button class="btn sm" id="pgV3Browse" type="button">Browse</button></div></div>
+        </div>
+        <h2>VST2</h2>
+        <div class="card">
+          <div class="row"><div class="lbl"><b>Use VST2 plug-in custom folder</b><small>One more folder of your own. The standard VST2 folders are always scanned.</small></div><div class="ctl"><button class="sw" role="switch" data-set="vst2_custom_on" aria-label="Use VST2 plug-in custom folder"></button></div></div>
+          <div class="row wide"><div class="lbl"><b>Custom folder</b><small id="pgV2Note"></small></div><div class="ctl path"><code id="pgV2Dir"></code><button class="btn sm" id="pgV2Browse" type="button">Browse</button></div></div>
+        </div>
+      </div>
+      <div class="ppane" id="p-window" role="tabpanel" hidden>
+        <h2>Title bar</h2>
+        <div class="card">
+          <div class="row wide"><div class="lbl"><b>Title bar</b><small>The Windows one, or Etcher's own.</small></div><div class="ctl"><div class="seg" data-set="titlebar"><button data-v="native">Windows</button><button data-v="custom">Etcher</button></div></div></div>
+        </div>
+        <h2>Behaviour</h2>
+        <div class="card">
+          <div class="row"><div class="lbl"><b>Solo one track at a time</b><small>On: one solo at a time. Ctrl-click adds more.</small></div><div class="ctl"><button class="sw" role="switch" data-set="solo_exclusive" aria-label="Solo one track at a time"></button></div></div>
+          <div class="row"><div class="lbl"><b>Line up plug-in delays</b><small>Tracks with slow plug-ins hold the others back so everything lands together. Adds delay, so it is off unless you want it.</small></div><div class="ctl"><button class="sw" role="switch" data-set="pdc_on" aria-label="Line up plug-in delays"></button></div></div>
+          <div class="row wide"><div class="lbl"><b>Messages stay up</b><small>How long the notes at the bottom stay before they fade.</small></div><div class="ctl"><div class="seg" data-set="toast_len" role="tablist" aria-label="Messages stay up"><button data-v="short" role="tab">Short</button><button data-v="normal" role="tab">Normal</button><button data-v="long" role="tab">Long</button></div></div></div>
+          <div class="row wide"><div class="lbl"><b>Meter peak line</b><small>How long the peak line stays. Always: until you click the peak.</small></div><div class="ctl"><div class="seg" data-set="meter_hold" role="tablist" aria-label="Meter peak line"><button data-v="off" role="tab">Off</button><button data-v="short" role="tab">1.5 s</button><button data-v="long" role="tab">3 s</button><button data-v="always" role="tab">Always</button></div></div></div>
+          <div class="row wide"><div class="lbl"><b>Meters fall</b><small>How quickly the meters drop back after a loud moment.</small></div><div class="ctl"><div class="seg" data-set="meter_fall" role="tablist" aria-label="Meters fall"><button data-v="slow" role="tab">Slow</button><button data-v="normal" role="tab">Normal</button><button data-v="fast" role="tab">Fast</button></div></div></div>
+          <div class="row"><div class="lbl"><b>Page refresh</b><small>How often the page checks for changes (ms). Now 150. Minimum 50.</small></div><div class="ctl"><input class="in num" style="width:84px" type="number" data-set="page_tick_ms" min="50" max="1000" step="10" aria-label="Page refresh, milliseconds"><span class="val num">ms</span></div></div>
+          <div class="row"><div class="lbl"><b>Sets list check</b><small>How often the sets list refreshes (ms). Now 3000.</small></div><div class="ctl"><input class="in num" style="width:84px" type="number" data-set="sets_poll_ms" min="500" max="30000" step="100" aria-label="Sets list check, milliseconds"><span class="val num">ms</span></div></div>
+          <div class="row"><div class="lbl"><b>Clip progress check</b><small>How often a playing clip is checked (ms). Now 800.</small></div><div class="ctl"><input class="in num" style="width:84px" type="number" data-set="clip_poll_ms" min="200" max="10000" step="50" aria-label="Clip progress check, milliseconds"><span class="val num">ms</span></div></div>
+          <div class="row"><div class="lbl"><b>Undo steps kept</b><small>Steps Ctrl+Z can go back. Now 100. More uses more memory.</small></div><div class="ctl"><input class="in num" style="width:84px" type="number" data-set="undo_depth" min="1" max="500" step="5" aria-label="Undo steps kept"></div></div>
+          <div class="row"><div class="lbl"><b>Plug-in search results</b><small>Most plug-ins shown at once in search. Now 200.</small></div><div class="ctl"><input class="in num" style="width:84px" type="number" data-set="plugin_cap" min="10" max="2000" step="10" aria-label="Plug-in search results"></div></div>
+          <div class="row"><div class="lbl"><b>Beat repeat memory</b><small>Beat Repeat memory (ms). Now 2500. New devices only.</small></div><div class="ctl"><input class="in num" style="width:84px" type="number" data-set="beat_repeat_history_ms" min="1000" max="10000" step="100" aria-label="Beat repeat memory in milliseconds"></div></div>
+          <div class="row"><div class="lbl"><b>Looper longest take</b><small>Longest Looper take (ms). Now 20000. New devices only.</small></div><div class="ctl"><input class="in num" style="width:84px" type="number" data-set="looper_max_ms" min="1000" max="120000" step="1000" aria-label="Looper longest take in milliseconds"></div></div>
+          <div class="row"><div class="lbl"><b>Tempo</b><small>Beats per minute for synced effects and plug-ins. Now 120.</small></div><div class="ctl"><input class="in num" style="width:84px" type="number" data-set="tempo_bpm" min="30" max="300" step="1" aria-label="Tempo in beats per minute"></div></div>
+          <div class="row"><div class="lbl"><b>Reset to defaults</b><small>Back to each default.</small></div><div class="ctl"><button class="btn sm" id="behReset" type="button">Reset</button></div></div>
+        </div>
+        <h2>Tray and start-up</h2>
+        <div class="card">
+          <div class="row"><div class="lbl"><b>Close to the tray</b><small>The close button hides the window. Audio keeps running.</small></div><div class="ctl"><button class="sw" role="switch" data-set="close_to_tray" aria-label="Close to the tray"></button></div></div>
+          <div class="row"><div class="lbl"><b>Minimise to the tray</b><small>Minimising hides the window instead of leaving it on the taskbar.</small></div><div class="ctl"><button class="sw" role="switch" data-set="minimize_to_tray" aria-label="Minimise to the tray"></button></div></div>
+          <div class="row"><div class="lbl"><b>Open hidden</b><small>Start in the tray without showing the window.</small></div><div class="ctl"><button class="sw" role="switch" data-set="start_hidden" aria-label="Open hidden"></button></div></div>
+          <div class="row"><div class="lbl"><b>Start with Windows</b><small>Opens in the tray when you sign in.</small></div><div class="ctl"><button class="sw" role="switch" data-set="start_with_windows" aria-label="Start with Windows"></button></div></div>
+          <div class="row"><div class="lbl"><b>Start the mixer on open</b><small>Your tracks begin playing as soon as the app starts.</small></div><div class="ctl"><button class="sw" role="switch" data-set="start_routing" aria-label="Start the mixer on open"></button></div></div>
+        </div>
+      </div>
+      <div class="ppane" id="p-files" role="tabpanel" hidden>
+        <h2>Saving</h2>
+        <div class="card">
+          <div class="row"><div class="lbl"><b>Save changes automatically</b><small>On: changes save as you make them. Off: save with Ctrl+S.</small></div><div class="ctl"><button class="sw" role="switch" data-set="autosave" aria-label="Save changes automatically"></button></div></div>
+        </div>
+        <h2>Where files live</h2>
+        <div class="card">
+          <div class="row wide"><div class="lbl"><b>Session</b></div><div class="ctl path"><code id="fSession"></code><button class="btn sm" data-open="session">Show</button></div></div>
+          <div class="row wide"><div class="lbl"><b>Recordings</b></div><div class="ctl path"><code id="fRec"></code><button class="btn sm" data-open="recordings">Show</button></div></div>
+          <div class="row wide"><div class="lbl"><b>Settings</b></div><div class="ctl path"><code id="fSettings"></code><button class="btn sm" data-open="settings">Show</button></div></div>
+          <div class="row wide"><div class="lbl"><b>Effects file</b></div><div class="ctl path"><code id="fEffects"></code><button class="btn sm" data-open="effects">Show</button></div></div>
+        </div>
+      </div>
+      <div class="ppane" id="p-about" role="tabpanel" hidden>
+        <div class="card">
+          <div class="about"><svg class="logo"><use href="#logo"/></svg><div><b>Etcher Audio Router</b><div class="muted" id="abVer"></div><div class="dim">Free and open source under the GPL 3 licence.</div></div></div>
+          <div class="row"><div class="lbl"><b>What's new</b><small>Every version and what changed in it.</small></div><div class="ctl"><button class="btn sm" data-open="releases" type="button">Open</button></div></div>
+          <div class="row"><div class="lbl"><b>Report a problem</b><small>Tell us what went wrong. The Log page has the details worth copying in.</small></div><div class="ctl"><button class="btn sm" data-open="issues" type="button">Open</button></div></div>
+          <div class="row"><div class="lbl"><b>Source code</b><small>Read or build Etcher yourself.</small></div><div class="ctl"><button class="btn sm" data-open="source" type="button">Open</button></div></div>
+          <div class="row"><div class="lbl"><b>Find any command</b><small>Press Ctrl+K anywhere and type what you want to do.</small></div><div class="ctl"><kbd>Ctrl+K</kbd></div></div>
+          <div class="kofi"><div class="ico"><svg class="i" viewBox="0 0 24 24"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg></div><div><b>Enjoying Etcher?</b><div class="muted">It's free. A coffee on Ko-fi keeps it going.</div></div><button class="btn pri" data-open="kofi">Support on Ko-fi</button></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="/editor.js"></script>
+<script src="/js/core.js"></script>
+<script src="/js/widgets.js"></script>
+<script src="/js/look.js"></script>
+<script src="/js/state.js"></script>
+<script src="/js/meters.js"></script>
+<script src="/js/apps.js"></script>
+<script src="/js/session.js"></script>
+<script src="/js/options.js"></script>
+<script src="/js/devpics.js"></script>
+<script src="/js/controls.js"></script>
+<script src="/js/strip.js"></script>
+<script src="/js/clips.js"></script>
+<script src="/js/sets.js"></script>
+<script src="/js/desk.js"></script>
+<script src="/js/patchbay.js"></script>
+<script src="/js/grid.js"></script>
+<script src="/js/dock.js"></script>
+<script src="/js/panels.js"></script>
+<script src="/js/plugins.js"></script>
+<script src="/js/fx.js"></script>
+<script src="/js/devices.js"></script>
+<script src="/js/midi.js"></script>
+<script src="/js/log.js"></script>
+<script src="/js/settings.js"></script>
+<script src="/js/shell.js"></script>
+<script src="/js/keys.js"></script>
+<script src="/js/arrange.js"></script>
+<script src="/js/init.js"></script>
+</body>
+</html>

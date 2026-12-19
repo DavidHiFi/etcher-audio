@@ -1,0 +1,92 @@
+:root {
+  --base: #1e1e2e;
+  --mantle: #181825;
+  --surface: #313244;
+  --surface2: #45475a;
+  --text: #cdd6f4;
+  --sub: #a6adc8;
+  --dim: #6c7086;
+  --blue: #89b4fa;
+  --mauve: #cba6f7;
+  --red: #f38ba8;
+  --green: #a6e3a1;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  padding: 8px 12px 12px;
+  background: var(--base);
+  color: var(--text);
+  font: 13px "FiraCode Nerd Font", "Segoe UI", sans-serif;
+}
+.status {
+  margin: 0 0 8px;
+  padding: 6px 10px;
+  border: 2px solid var(--surface);
+  border-radius: 8px;
+  color: var(--red);
+  background: var(--mantle);
+}
+.status.ok { color: var(--green); }
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 34%) minmax(0, 1fr);
+  align-items: center;
+  gap: 4px 10px;
+  margin: 10px 0;
+}
+.row > label, .hint { color: var(--sub); }
+.row > .ctl { min-width: 0; }
+.hint { font-size: 12px; line-height: 1.4; }
+.row .hint { grid-column: 2; }
+.params input { margin-top: 6px; }
+input[type=text], input[type=number], select {
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  color: var(--text);
+  background: var(--mantle);
+  border: 2px solid var(--surface);
+  border-radius: 8px;
+  font: inherit;
+  outline: none;
+}
+input:hover, select:hover { border-color: var(--surface2); }
+input:focus, select:focus {
+  border-color: transparent;
+  background:
+    linear-gradient(var(--mantle), var(--mantle)) padding-box,
+    linear-gradient(90deg, var(--blue), var(--mauve)) border-box;
+}
+select option { background: var(--base); color: var(--text); }
+.checks {
+  max-height: 140px;
+  overflow: auto;
+  padding: 4px 8px;
+  background: var(--mantle);
+  border: 2px solid var(--surface);
+  border-radius: 8px;
+}
+.checks label { display: flex; align-items: center; gap: 8px; padding: 2px 0; color: var(--text); }
+.checks input { accent-color: var(--mauve); }
+button {
+  height: 28px;
+  padding: 0 12px;
+  color: var(--text);
+  background: var(--mantle);
+  border: 2px solid var(--surface);
+  border-radius: 8px;
+  font: inherit;
+  cursor: pointer;
+}
+button:hover {
+  border-color: transparent;
+  background:
+    linear-gradient(var(--mantle), var(--mantle)) padding-box,
+    linear-gradient(90deg, var(--blue), var(--mauve)) border-box;
+}
+.foot { margin-top: 10px; }
+@media (max-width: 400px) {
+  .row { grid-template-columns: minmax(0, 1fr); }
+  .row .hint { grid-column: 1; }
+}

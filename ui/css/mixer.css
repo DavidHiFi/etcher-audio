@@ -1,0 +1,416 @@
+/* mixer: Ableton 12 style pass, 18 Dec. Loaded after base.css and arrange.css.
+   Session strips are flat filled cells like Live: no edges at rest, the blue to mauve edge on
+   hover, a blue ring on keyboard focus, and coloured edges for active controls.
+   The :not(#z) lifts these above base.css's shared edge rules, which use !important. The cell
+   recipe needs :not(#z#z), because base.css's hover and on list holds ids (#cap, #devBody). */
+
+/* ---- the strip column */
+#v-mixer .strip:not(#z){
+  border-color:transparent!important;
+  background:linear-gradient(var(--mantle),var(--mantle)) padding-box!important;
+}
+#v-mixer .strip:not(#z):is(.sel,.drop,.rszing,:has(>.rsz:hover)),
+#v-mixer .strip:not(#z):has(>.nm:hover):not(:has(>.nm :is(button,input):hover)){
+  background:linear-gradient(var(--mantle),var(--mantle)) padding-box,var(--grad) border-box!important;
+}
+/* Picked with Ctrl-click or Shift-click: their faders move together */
+#v-mixer .strip.msel:not(.sel):not(#z){
+  background:linear-gradient(var(--mantle),var(--mantle)) padding-box,linear-gradient(var(--mauve),var(--mauve)) border-box!important;
+}
+
+/* ---- flat cells, one recipe for every control in a strip. The fill colour (--mf) is set low here,
+   so each control's own rule below can change it. */
+#v-mixer .strip :is(.sel-b,.mon,.tb,.dbv,.pk,.cstop,.slot,.sbar,.kl,.sic){--mf:var(--s0)}
+#v-mixer :is(.strip .sel-b,.strip .mon,.strip .tb,.strip .dbv,.strip .fdr>.pk,.strip .cstop,.strip .slot,.strip .sbar,.strip .kl,.strip .nm .sic):not(#z#z){
+  border:var(--edge-width) solid transparent!important;
+  background:linear-gradient(var(--mf),var(--mf)) border-box!important;
+  box-shadow:none;
+  outline:none;
+}
+#v-mixer :is(.strip .sel-b,.strip .mon,.strip .tb,.strip .dbv,.strip .fdr>.pk,.strip .cstop,.strip .slot,.strip .kl,.strip .nm .sic):not(#z#z):is(:hover,[aria-expanded="true"]):not(:disabled,[aria-disabled="true"]),
+#v-mixer .strip .sbar:not(#z#z):hover:not(:has(.kl:hover)),
+#v-mixer .strip .knob:is(:hover,:active)>.kl:not(#z#z),
+#v-mixer .strip .slot.drop:not(#z#z){
+  background:linear-gradient(var(--mf),var(--mf)) padding-box,var(--grad) border-box!important;
+}
+#v-mixer :is(.strip .sel-b,.strip .mon,.strip .tb,.strip .dbv,.strip .fdr>.pk,.strip .cstop,.strip .slot,.strip .sbar,.strip .kl,.strip .nm .sic):not(#z#z):focus-visible{
+  background:linear-gradient(var(--mf),var(--mf)) padding-box,linear-gradient(var(--ac),var(--ac)) border-box!important;
+}
+
+/* ---- 2. track header: filled in the track colour, dark words; the picked track is full strength */
+#v-mixer .strip .nm{
+  height:24px;margin:0 -4px 2px;padding:0 5px;gap:4px;
+  background:color-mix(in srgb,var(--c) 72%,var(--mantle));color:var(--crust);
+  box-shadow:none;font-size:12px;
+  transition:background var(--t) var(--ease);
+}
+#v-mixer .strip.sel .nm{background:var(--c);box-shadow:inset 0 -2px 0 color-mix(in srgb,var(--crust) 45%,transparent)}
+#v-mixer .strip .nm b{font-weight:700;color:var(--crust)}
+#v-mixer .strip .nm .dot{box-shadow:0 0 0 1.5px var(--crust)}
+#v-mixer .strip .nm .dot:not(.on):not(.warn):not(.bad):not(.rec){background:color-mix(in srgb,var(--crust) 55%,transparent)}
+#v-mixer .strip .nm .sic:not(#z){--mf:transparent;color:var(--crust);border-radius:4px}
+#v-mixer .strip .nm .fold{color:var(--crust)}
+#v-mixer .strip .nm .dly{background:var(--crust);color:var(--peach)}
+
+/* ---- 1. clip slots: flat cells, dark wells when empty, the clip colour when full */
+#v-mixer .strip .slots{gap:2px;grid-auto-rows:22px;margin-top:1px;background:none}
+/* The clip rows take the spare height and give it up first when the dock grows, so faders keep their size */
+#v-mixer:not(.slotsz) .strip .slots{flex:1 1 0;min-height:var(--mx-slots-min,70px);max-height:none}
+#v-mixer .strip .slots:has(>:nth-child(7)){margin-right:-4px}
+#v-mixer .strip .slot:not(#z){--mf:var(--crust);height:22px;padding:0 6px 0 2px;border-radius:4px;color:var(--st0);font-size:12px}
+/* Live's empty slot: a faint stop square; an armed track shows record dots instead */
+#v-mixer .strip .slot.empty::before{content:"";position:absolute;left:50%;top:50%;width:7px;height:7px;margin:-3.5px 0 0 -3.5px;border-radius:1px;background:var(--s1);transition:opacity var(--t) var(--ease)}
+#v-mixer .strip:has(.tb.arm.on) .slot.empty::before{border-radius:50%;background:color-mix(in srgb,var(--red) 55%,var(--s1))}
+#v-mixer .strip .slot.empty:is(:hover,:focus-visible)::before{opacity:0}
+#v-mixer .strip .slot.empty .pl{color:var(--st1)}
+#v-mixer .strip .slot.full:not(#z){--mf:var(--cc);color:var(--crust);font-weight:600}
+#v-mixer .strip .slot.full .pl{color:var(--crust)}
+#v-mixer .strip .slot.full:active:not(#z){--mf:color-mix(in srgb,var(--cc) 80%,var(--crust))}
+/* Playing: a green triangle on a dark chip, readable on any clip colour, plus the progress line */
+#v-mixer .strip .slot.on .pl{background:var(--crust);color:var(--green);border-radius:3px}
+#v-mixer .strip .slot .pg{height:3px;background:var(--crust);opacity:.6}
+#v-mixer .strip .slot.held:not(#z#z){box-shadow:inset 0 0 0 2px var(--green)}
+#v-mixer .strip .slot.drop:not(#z){--mf:color-mix(in srgb,var(--ac) 40%,var(--mantle));color:var(--text)}
+#v-mixer .strip .slot.slotcur:not(#z#z){box-shadow:inset 0 0 0 2px var(--ac),inset 0 0 0 3px var(--crust)}
+/* Scene launch cells on Main */
+#v-mixer .strip .slot.scene:not(#z){--mf:var(--s0);color:var(--st1)}
+#v-mixer .strip .slot.scene.named{color:var(--text)}
+#v-mixer .strip .slot.scene .pl{color:var(--st1)}
+#v-mixer .strip .slot.scene.on .pl{color:var(--green)}
+#v-mixer .strip .cstop:not(#z){--mf:var(--s0);height:22px;margin-top:2px;border-radius:4px;color:var(--st0);font-size:12px}
+#v-mixer .strip .cstop.on{color:var(--red)}
+
+/* ---- 7. returns, groups and Main: no tall blank card. Their clip area is one dark well that runs
+   down to the pan knob, so pan, fader and buttons still line up with the tracks. */
+#v-mixer .strip:not(.track)>.iosp{display:none}
+#v-mixer .strip:not(.track) .knobs{padding-top:0}
+#v-mixer .strip:not(.track) .slots{flex:1 1 0;min-height:0;max-height:none;border-radius:4px;background:color-mix(in srgb,var(--crust) 70%,var(--mantle))}
+#v-mixer .strip:is(.return,.group) .slots{visibility:visible;overflow:hidden}
+#v-mixer .strip:is(.return,.group) .slot{visibility:hidden}
+#v-mixer .strip:is(.return,.group)>.cstop{display:none}
+#v-mixer .strip.master .slots{padding:2px}
+#v-mixer.slotsz .strip:not(.track){height:auto}
+
+/* ---- 3. I/O: compact flat dropdowns */
+#v-mixer .strip .iob{gap:3px;padding-top:5px;border-top:1px solid color-mix(in srgb,var(--s1) 60%,transparent)}
+#v-mixer .strip .iob>.lab{margin:2px 0 0;font-size:10.5px;letter-spacing:.3px;color:var(--st0)}
+#v-mixer .strip .iob>.lab:first-child{margin-top:0}
+#v-mixer .strip .iob>.gr{margin-top:0}
+#v-mixer .strip .sel-b:not(#z){height:22px;padding:0 6px;gap:4px;border-radius:4px;font-size:12px;color:var(--text)}
+#v-mixer .strip .sel-b svg{width:12px;height:12px;opacity:.65}
+#v-mixer .strip .io{gap:3px;grid-template-columns:minmax(0,1fr) 30px}
+#v-mixer .mon:not(#z){height:22px;border-radius:4px;font-size:10.5px;color:var(--st0)}
+#v-mixer .mon.on:not(#z){--mf:var(--blue);color:var(--crust)}
+
+/* ---- 4. sends: one row each, the row is the slider. Letter chip, level filled behind, value on the right. */
+#v-mixer .strip .knobs{gap:2px;margin-top:4px}
+#v-mixer .strip .snds>.sbar+.sbar{margin-top:0}
+#v-mixer .strip .snds+.knob{margin-top:4px}
+#v-mixer .strip .sbar:not(#z){--mf:var(--crust);position:relative;display:flex;align-items:center;gap:6px;height:20px;padding:0 6px 0 1px;border-radius:4px}
+#v-mixer .strip .sbar .kl:not(#z){--mf:var(--s0);position:relative;z-index:1;flex:none;display:grid;place-items:center;width:16px;height:16px;padding:0;border-radius:3px;font-size:10.5px;line-height:1;color:var(--st1)}
+#v-mixer .strip .sbar small{position:relative;z-index:1;margin-left:auto;padding:0;font-size:12px;color:var(--text);font-variant-numeric:tabular-nums}
+#v-mixer .strip .sbar input.sin{position:relative;z-index:1;margin-left:auto;width:48px;height:16px;font-size:11px}
+#v-mixer .strip .sbar .st{position:absolute;inset:0;height:auto;border-radius:2px;background:none;box-shadow:none}
+#v-mixer .strip .sbar .st i{background:linear-gradient(90deg,color-mix(in srgb,var(--ac) 42%,var(--crust)),color-mix(in srgb,var(--ac2) 42%,var(--crust)))}
+#v-mixer .strip .sbar.off .st i{background:color-mix(in srgb,var(--o0) 45%,var(--crust))}
+#v-mixer .strip .sbar.off small{color:var(--o1)}
+#v-mixer .strip .sbar.pre .kl{color:var(--peach)}
+/* Wide strips keep their round knobs; the letters are flat chips too */
+#v-mixer .strip .knob .kl:not(#z){--mf:var(--s0);padding:0 4px;border-radius:3px;font-size:10.5px}
+#v-mixer .strip .knob small{font-size:11.5px;color:var(--st1)}
+
+/* ---- 5. fader and meter: taller, a dB scale beside the meter, peak box at its top left.
+   Every fader in the desk is one length, so they always line up. dock.js fits that length
+   (--mx-fdr-fit) to the window: full length when there is room, shorter when the dock grows or
+   the window is short, down to --mx-fdr-min, before the strip row has to scroll. */
+#v-mixer{--mx-fdr-h:184px;--mx-fdr-min:120px}
+#v-mixer .strip .fdr{
+  flex:0 0 var(--mx-fdr-fit,var(--mx-fdr-h));height:auto;min-height:0;margin-top:4px;
+  grid-template-columns:minmax(0,1fr) 40px 24px;grid-template-rows:minmax(0,1fr);gap:0 3px;
+}
+#v-mixer .strip .fdr>.vm{grid-column:2;grid-row:1;width:20px}
+#v-mixer .strip .fdr>.fader{grid-column:2;grid-row:1;width:40px}
+#v-mixer .strip .fdr>.pk:not(#z){--mf:var(--crust);grid-column:1;grid-row:1;align-self:start;justify-self:stretch;width:auto;min-width:0;height:18px;padding:0 1px;border-radius:4px;font-size:10.5px;white-space:nowrap;overflow:hidden;color:var(--st1)}
+#v-mixer .strip .fdr>.pk.hot:not(#z){--mf:var(--red);color:var(--crust)}
+.fdr>.dbs{--ci:8px;grid-column:3;grid-row:1;position:relative;min-width:0;pointer-events:none}
+.fdr>.dbs span{position:absolute;left:1px;transform:translateY(-50%);font-size:10px;line-height:1;color:var(--o1);font-variant-numeric:tabular-nums;white-space:nowrap}
+.fdr>.dbs span.z{color:var(--st1)}
+/* A short fader keeps every other mark (+12, 0, -12, -24 and below) so the numbers never touch */
+#v-mixer.fdr-short .fdr>.dbs span:is(:nth-child(2),:nth-child(4),:nth-child(6)){display:none}
+/* Wide strips: the fader stays centred, the peak box sits next to the meter */
+#v-mixer .strip.wide .fdr{grid-template-columns:minmax(0,1fr) 40px minmax(0,1fr)}
+#v-mixer .strip.wide .fdr>.pk:not(#z){justify-self:end;width:46px}
+/* The level readout under the fader: a clear dark box like Live's */
+#v-mixer .strip .dbv:not(#z){--mf:var(--crust);height:22px;margin:3px 0 2px;border-radius:4px;font-size:12px;font-weight:600;color:var(--text);font-variant-numeric:tabular-nums}
+
+/* ---- 6. activator, solo and arm: flat cells, filled when on (Live: yellow, blue, red) */
+#v-mixer .strip .btns{gap:3px}
+#v-mixer .strip .tb:not(#z){--mf:var(--s0);height:22px;border-radius:4px;font-size:12px;color:var(--st1)}
+#v-mixer .strip .tb.act.on:not(#z){--mf:var(--yellow);color:var(--crust)}
+#v-mixer .strip .tb.solo.on:not(#z){--mf:var(--blue);color:var(--crust)}
+#v-mixer .strip .tb.arm.on:not(#z){--mf:var(--red);color:var(--crust)}
+
+/* ---- 8. narrow windows: returns give the tracks more room */
+@media (max-width:1300px){#v-mixer .rets{max-width:40%}}
+
+/* ---- 9. the strip's foot: the effort bar sits clear of the S and Arm row and of the bottom edge */
+#v-mixer .strip:not(#z){padding-bottom:6px}
+#v-mixer .strip>.perf{flex:none;height:4px;margin-top:auto}
+
+/* ---- 10. the session area: strips never hide the dock. When the strips need more height than
+   the window has, the strip row scrolls up and down inside itself (tracks, returns and Main move
+   together) while the dock stays in view. dock.js measures the height the strips need into
+   --sess-min; every column is kept at least that tall so nothing inside a strip is cut. */
+#v-mixer:not(.slotsz) .sess{
+  min-height:min(var(--sess-min,0px),var(--mx-sess-floor,220px));
+  overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;
+}
+#v-mixer:not(.slotsz) .sess>:is(.lanes,.rets,#masterLane){min-height:var(--sess-min,0px)}
+#v-mixer:not(.slotsz) .sess>.dv-r{min-height:calc(var(--sess-min,0px) - var(--lane-sb,0px))}
+/* The session column itself never grows past the window: the dock keeps its place under it */
+#v-mixer:not(.slotsz) #sessArea:not([hidden]){min-height:0;overflow:hidden}
+
+/* ---- 11. the line between the scrolling strips and Main: one crisp hairline the full strip
+   height */
+#v-mixer .dv-r:not(#z){align-self:stretch;width:1px;margin:0 4px var(--lane-sb,0px);border-radius:0;background:color-mix(in srgb,var(--s1) 85%,transparent)}
+/* Reserve whole return strips, then share spare pixels among the visible tracks.
+   User-resized strips keep their explicit inline widths. */
+#v-mixer .rets { max-width: max(120px, calc(round(down, 40%, 128px) - 8px)); }
+#v-mixer .lanes { container-type: inline-size; min-width: 120px; }
+#v-mixer :is(.lanes,.retstrips) { scroll-snap-type: x proximity; scrollbar-gutter: auto; }
+#v-mixer :is(.lanes,.retstrips) > .strip { scroll-snap-align: start; }
+@supports (width: calc(1px * (100cqw / 1px))) {
+  #v-mixer .lanes > .strip {
+    --columns: max(1, round(down, (100cqw + 8px) / 128px, 1));
+    width: calc((100cqw + 8px) / var(--columns) - 8px);
+  }
+}
+
+/* ---- 12. short windows: every strip section packs tighter so the fader, its dB box and the
+   1/2/3/M, S and Arm buttons stay whole before anything has to scroll */
+@media (max-height:920px){
+  #v-mixer{--mx-fdr-min:100px;--mx-slots-min:46px}
+}
+@media (max-height:860px){
+  #v-mixer{--mx-slots-min:22px}
+}
+@media (max-height:920px){
+  #v-mixer .strip .knobs{gap:1px;margin-top:2px}
+  #v-mixer .strip .sbar:not(#z){height:18px}
+  #v-mixer .strip .sbar .kl:not(#z){width:15px;height:14px}
+  #v-mixer .strip .snds+.knob{margin-top:2px}
+  #v-mixer .strip .iob{gap:2px;padding-top:4px}
+  #v-mixer .strip .iob>.lab{line-height:12px}
+  #v-mixer .strip .fdr{margin-top:2px}
+  #v-mixer .strip .dbv:not(#z){height:20px;margin:2px 0 1px}
+  #v-mixer .strip .tb:not(#z){height:20px}
+  #v-mixer .strip .btns{gap:2px}
+  #v-mixer .strip .cstop:not(#z){height:20px}
+}
+@media (max-height:760px){
+  #v-mixer{--mx-fdr-min:84px;--mx-sess-floor:180px}
+  #v-mixer .strip .sel-b:not(#z),#v-mixer .mon:not(#z){height:20px}
+  #v-mixer .strip .knob svg{width:26px;height:21px}
+  #v-mixer .strip .iob>.lab{font-size:9.5px;line-height:11px}
+}
+@media (max-height:700px){
+  #v-mixer .strip .sbar:not(#z){height:16px}
+  #v-mixer .strip .sbar .kl:not(#z){height:13px}
+}
+
+/* Mixer hierarchy: track colour identifies the lane, meters carry the signal,
+   and everyday controls share the strip surface. */
+#v-mixer .strip:not(#z) {
+  --mx-strip-fill: var(--base);
+  --mx-well: color-mix(in srgb, var(--crust) 55%, var(--mantle));
+  background: linear-gradient(var(--mx-strip-fill), var(--mx-strip-fill)) padding-box !important;
+}
+#v-mixer .strip:not(#z):is(.sel,.drop,.rszing,:has(>.rsz:hover)),
+#v-mixer .strip:not(#z):has(>.nm:hover):not(:has(>.nm :is(button,input):hover)) {
+  background: linear-gradient(var(--mx-strip-fill), var(--mx-strip-fill)) padding-box, var(--grad) border-box !important;
+}
+#v-mixer .strip.msel:not(.sel):not(#z) {
+  background: linear-gradient(var(--mx-strip-fill), var(--mx-strip-fill)) padding-box,
+    linear-gradient(var(--mauve), var(--mauve)) border-box !important;
+}
+#v-mixer .strip .nm {
+  background: color-mix(in srgb, var(--c) 23%, var(--mx-strip-fill));
+  box-shadow: inset 0 -2px var(--c);
+  margin-bottom: 3px;
+  color: var(--text);
+}
+#v-mixer .strip.sel:not(#z) {
+  --mx-strip-fill: color-mix(in srgb, var(--c) 8%, var(--base));
+}
+#v-mixer .strip.sel .nm {
+  background: var(--c);
+  color: var(--crust);
+  box-shadow: inset 0 -2px var(--c);
+}
+#v-mixer .strip .nm :is(b,.fold),
+#v-mixer .strip .nm .sic:not(#z) { color: var(--text); }
+#v-mixer .strip.sel .nm :is(b,.fold,.sic):not(#z) { color: var(--crust); }
+#v-mixer .strip .nm .dot { box-shadow: none; }
+#v-mixer .strip.sel .nm .dot { box-shadow: 0 0 0 1px var(--crust); }
+#v-mixer .strip .nm .dot:not(.on,.warn,.bad,.rec) { background: var(--o1); }
+#v-mixer .strip .nm .dly { background: var(--mx-well); }
+#v-mixer .strip .slots { gap: 3px; }
+#v-mixer .strip:not(.track) .slots { background: transparent; }
+#v-mixer .strip .slot.empty:not(#z),
+#v-mixer .strip .slot.scene:not(#z) { --mf: var(--mx-well); }
+#v-mixer .strip .slot.empty::before { background: var(--s1); width: 5px; height: 5px; margin: -2.5px 0 0 -2.5px; }
+#v-mixer .strip .slot.full:not(#z) { --mf: color-mix(in srgb, var(--cc) 15%, var(--mx-well)); color: var(--text); }
+#v-mixer .strip .slot.full:active:not(#z) { --mf: color-mix(in srgb, var(--cc) 24%, var(--mx-well)); }
+#v-mixer .strip .slot.full:not(.on) .pl { color: var(--cc); }
+#v-mixer .strip .slot.full .pg { background: var(--cc); }
+#v-mixer .strip .slot.full.on .pg { background: var(--green); }
+#v-mixer .strip .slot.drop:not(#z) { --mf: color-mix(in srgb, var(--ac) 40%, var(--mantle)); }
+#v-mixer .strip .cstop:not(#z) { --mf: transparent; }
+#v-mixer .strip .cstop:not(.on):hover { color: var(--text); }
+
+#v-mixer:not(.no-io) .strip:not(.track) > .iosp { display: grid; visibility: visible; }
+#v-mixer .strip .iosp > :nth-child(-n+3) { display: none; }
+#v-mixer .strip .iob > .lab { text-transform: none; color: var(--st1); }
+#v-mixer .strip .sel-b:not(#z) { --mf: var(--mx-well); padding-inline: 4px; }
+#v-mixer .strip .sel-b svg { width: 10px; height: 10px; }
+#v-mixer .strip .mon:not(#z) { --mf: var(--mx-well); }
+#v-mixer .strip .mon.on:not(#z#z) { color: var(--blue); border-color: var(--blue) !important; background-clip: padding-box !important; }
+#v-mixer .strip .mon.on:not(#z#z):is(:hover,:focus-visible) { border-color: transparent !important; }
+
+#v-mixer .strip .sbar:not(#z) { --mf: var(--mx-well); align-items: center; }
+#v-mixer .strip .sbar .kl:not(#z) { --mf: var(--s0); }
+#v-mixer .strip .sbar small { align-self: center; }
+#v-mixer .strip .sbar input.sin { align-self: center; }
+#v-mixer .strip .sbar .st { inset: 0; height: auto; overflow: hidden; pointer-events: none; background: transparent; }
+#v-mixer .strip .sbar .st i { background: color-mix(in srgb, var(--mauve) 28%, var(--mx-well)); border-radius: 3px; }
+#v-mixer .strip .sbar.off .st i { background: color-mix(in srgb, var(--o1) 18%, var(--mx-well)); }
+#v-mixer .strip .sbar:not(.off) .kl:not(#z) {
+  --mf: color-mix(in srgb, var(--mauve) 24%, var(--s0));
+}
+#v-mixer .strip .sbar.off small { color: var(--st0); }
+#v-mixer .strip .sbar .kl { line-height: 1; }
+#v-mixer .strip .knob .bg { stroke: var(--s2); }
+
+#v-mixer .strip .fdr,
+#v-mixer .strip.wide .fdr {
+  grid-template-columns: minmax(41px,1fr) 13px 28px minmax(20px,1fr);
+  gap: 0 2px;
+}
+#v-mixer .strip .fdr > .vm { grid-column: 2; width: 14px; }
+#v-mixer .strip .fdr > .fader { grid-column: 3; width: 30px; }
+#v-mixer .strip .fdr > .dbs { grid-column: 4; }
+#v-mixer .strip .fdr > .dbs span { color: var(--st1); left: 3px; }
+#v-mixer .strip .fdr > .dbs span.z { color: var(--text); font-weight: 700; }
+#v-mixer .strip .fdr > .dbs span::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: calc(100% + 1px);
+  width: 2px;
+  border-top: 1px solid var(--s2);
+}
+#v-mixer .strip .fdr > .dbs span.z::before { border-color: var(--blue); }
+#v-mixer .strip .fdr > .pk:not(#z) { --mf: transparent; padding: 0; font-size: 10px; width: 100%; font-variant-numeric: tabular-nums; }
+#v-mixer .strip .fdr > .pk.hot:not(#z) { --mf: var(--red); }
+#v-mixer .strip .fader .cap { width: 26px; margin-left: -13px; box-shadow: none; }
+#v-mixer .strip .fader .trk { width: 6px; margin-left: -3px; }
+#v-mixer .strip .dbv:not(#z) { --mf: var(--mx-well); }
+
+#v-mixer .strip .tb:not(#z) { --mf: var(--s0); color: var(--text); }
+#v-mixer .strip .tb.act.on:not(#z#z) { --mf: var(--yellow); color: var(--crust); }
+#v-mixer .strip .tb.solo.on:not(#z#z) { --mf: var(--blue); color: var(--crust); }
+#v-mixer .strip .tb.arm.on:not(#z#z) { --mf: var(--red); color: var(--crust); }
+#v-mixer .strip .tb.arm.on .rd { background: var(--crust); }
+#v-mixer .strip .tb.act:not(.on) { color: var(--st0); }
+#v-mixer .strip > .perf { height: 3px; background: var(--mx-well); }
+
+
+/* Keep the output rows aligned with the standard-width tracks. The empty
+   space lives above the pan control, leaving the clip lanes unboxed. */
+#v-mixer { --mx-send-step: 22px; --mx-send-tail: 4px; }
+#v-mixer:not(.no-sends) .strip:is(.master,.group) .knobs {
+  padding-top: calc(var(--nsend,0) * var(--mx-send-step) + var(--mx-send-tail));
+}
+@media (max-height: 920px) {
+  #v-mixer { --mx-send-step: 19px; --mx-send-tail: 2px; }
+}
+@media (max-height: 700px) {
+  #v-mixer { --mx-send-step: 17px; }
+}
+#v-mixer .strip.return > .slots { display: none; }
+#v-mixer .return-sources {
+  flex: 1 1 0;
+  min-height: 34px;
+  overflow: auto;
+  padding: 6px 3px 4px;
+  scrollbar-width: thin;
+  color: var(--st0);
+  font-size: 11px;
+}
+#v-mixer .return-sources .lab { margin: 0 3px 4px; color: var(--st1); text-transform: none; }
+#v-mixer .return-sources button {
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+  border: var(--edge-width) solid transparent;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--source) 8%, transparent);
+  font: inherit;
+  margin-bottom: 2px;
+  padding: 2px 3px;
+  color: var(--text);
+}
+#v-mixer .return-sources button::before {
+  content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 6px 1px 2px;
+  background: var(--source); border-radius: 50%;
+}
+#v-mixer .return-sources button:hover { background: linear-gradient(var(--mantle),var(--mantle)) padding-box,var(--grad) border-box; }
+#v-mixer .return-sources button:focus-visible { border-color: var(--blue); }
+#v-mixer .strip .btns { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 4px; }
+#v-mixer .strip .btns.two { grid-template-columns: repeat(2,minmax(0,1fr)); }
+#v-mixer .strip .btns :is(.act,.arm) { grid-column: auto; }
+#v-mixer .strip .btns:has(.arm.rec) { grid-template-columns: 1fr 1fr; }
+#v-mixer .strip .btns .arm.rec { grid-column: 1/-1; }
+#v-mixer .strip .btns .tb:not(#z) { height: 24px; }
+
+/* Short mixer windows keep the level readout and track controls below the
+   fader in view with the rack open. Long send lists scroll above the pan. */
+@media (max-height: 700px) {
+  #v-mixer {
+    --mx-fdr-min: 64px;
+    --mx-send-step: 15px;
+    --mx-send-tail: 1px;
+    --mx-sends-height: 59px;
+  }
+  #v-mixer .strip {
+    gap: 2px;
+  }
+  #v-mixer .strip:not(#z) {
+    padding-bottom: 3px;
+  }
+  #v-mixer .strip:not(.wide) .snds:not(:empty) {
+    display: grid;
+    gap: 1px;
+    max-height: var(--mx-sends-height);
+    overflow-y: auto;
+    scrollbar-width: thin;
+  }
+  #v-mixer .strip .sbar:not(#z) {
+    height: 14px;
+  }
+  #v-mixer .strip .sbar .kl:not(#z) {
+    height: 12px;
+  }
+  #v-mixer:not(.no-sends) .strip:is(.master,.group) .knobs {
+    padding-top: clamp(0px, calc(var(--nsend,0) * var(--mx-send-step) - 1px), var(--mx-sends-height));
+  }
+  #v-mixer .strip .btns .tb:not(#z) {
+    height: 20px;
+  }
+  #v-mixer.fdr-short .fdr > .dbs span:is(:nth-child(5),:nth-child(8),:nth-child(9)) {
+    display: none;
+  }
+}

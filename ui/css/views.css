@@ -1,0 +1,200 @@
+/* views: flat Catppuccin Mocha pass for the Clips and Patchbay views, 18 Dec. Loaded after devices.css.
+   Same grammar as chrome.css and mixer.css: no outer card frames, flat mantle surfaces split by 1px
+   hairlines, controls with no edge at rest, the blue-to-mauve edge on hover and keyboard focus, and
+   on or picked states filled with the accent and dark words. base.css paints control edges with
+   !important rules worth two ids, so control rules start with three :not(#id) steps on :root.
+   The clip editor injects its own <style> after this file at mount, so its rules here are scoped
+   under an id to win without !important. dock.js moves the one editor between #clipHost (Clips view)
+   and #clipBody (the Clip tab in the bottom dock), so every editor rule names both: Devices and Clip
+   in the dock read as the same flat surface. */
+
+/* ================================================================ shared: drop the old card frames */
+:root:not(#a):not(#b):not(#c) .card:is(.clipside,.cliphost,.patchwrap){border:0;box-shadow:none}
+:root:not(#a):not(#b):not(#c) .card:is(.clipside,.cliphost,.patchwrap):hover{border-color:transparent}
+:root:not(#a):not(#b):not(#c) .card:is(.clipside,.cliphost,.patchwrap)::after{content:none}
+:is(#clipArea,#patchArea) .empty .ico{border-radius:8px}
+
+/* ================================================================ Clips */
+/* One flat surface: the recordings list on the left, a hairline, then the editor. */
+:root:not(#a):not(#b):not(#c) #v-mixer #clipArea:not([hidden]){gap:0}
+:root:not(#a):not(#b):not(#c) .card.clipside{
+  padding:0 6px 8px;border-radius:6px 0 0 6px;background:var(--mantle) padding-box;
+  border-right:1px solid var(--ch-sep);
+}
+:root:not(#a):not(#b):not(#c) .card.cliphost{border-radius:0 6px 6px 0;background:var(--mantle) padding-box}
+:root:not(#a):not(#b):not(#c) #clipArea.none .card.cliphost{border-radius:6px}
+.cliph{height:43px;box-sizing:border-box;align-items:center;margin:0 -6px 6px;padding:0 12px;border-bottom:1px solid var(--ch-sep)}
+.cliph h2{font-size:13px}
+.cliplist{gap:1px;padding:0}
+/* Recording rows: flat like the Browser list. */
+:root:not(#a):not(#b):not(#c) .clipit{
+  padding:5px 8px;border:var(--edge-width) solid transparent!important;border-radius:5px;background:transparent!important;
+}
+:root:not(#a):not(#b):not(#c) .clipit:hover:not(.cur){background:var(--ch-hov)!important}
+:root:not(#a):not(#b):not(#c) .clipit:focus-visible:not(.cur){
+  background:linear-gradient(var(--ch-hov),var(--ch-hov)) padding-box,var(--grad) border-box!important;
+}
+:root:not(#a):not(#b):not(#c) .clipit.cur{background:var(--ac) border-box!important;color:var(--crust)}
+:root:not(#a):not(#b):not(#c) .clipit.cur:is(:hover,:focus-visible){
+  background:linear-gradient(var(--ac),var(--ac)) padding-box,var(--grad) border-box!important;
+}
+:root:not(#a):not(#b):not(#c) .clipit.cur :is(b,small){color:var(--crust)}
+/* Phone-width: the list sits above the editor. */
+@media (max-width:760px){
+  :root:not(#a):not(#b):not(#c) .card.clipside{border-right:0;border-bottom:1px solid var(--ch-sep);border-radius:6px 6px 0 0}
+  :root:not(#a):not(#b):not(#c) .card.cliphost{border-radius:0 0 6px 6px}
+  :root:not(#a):not(#b):not(#c) #clipArea.none .card.cliphost{border-radius:6px}
+}
+
+/* ---- the clip editor, in the Clips view and in the dock's Clip tab. Its own tokens are re-pointed here: no edge at rest,
+   6px corners, the Mocha hairline for its separators. */
+:is(#clipHost,#clipBody) .ce-root{
+  --c-edge:transparent;--c-edge2:var(--ch-sep);--c-r:6px;--c-button:transparent;--c-panel:transparent;--c-well:var(--ch-well);
+}
+/* Tool row: the top bar's flat keys and wells. */
+:is(#clipHost,#clipBody) .ce-bar{gap:4px 6px;padding:6px 8px;background:var(--mantle);border-bottom:1px solid var(--ch-sep)}
+:is(#clipHost,#clipBody) .ce-sep{height:18px;margin:0 4px;background:var(--ch-sep)}
+:is(#clipHost,#clipBody) .ce-b{border-color:transparent;border-radius:6px;background:transparent padding-box;color:var(--st1);box-shadow:none}
+:is(#clipHost,#clipBody) .ce-b:is(:hover,:focus-visible,:active,[aria-expanded="true"]):not([aria-disabled=true],.on){
+  border-color:transparent;background:linear-gradient(var(--ch-hov),var(--ch-hov)) padding-box,var(--grad) border-box;color:var(--text);
+}
+:is(#clipHost,#clipBody) .ce-b.on:not([aria-disabled=true]){border-color:transparent;background:var(--ac) border-box;color:var(--crust)}
+:is(#clipHost,#clipBody) .ce-b.on:not([aria-disabled=true]):is(:hover,:focus-visible){background:linear-gradient(var(--ac),var(--ac)) padding-box,var(--grad) border-box}
+:is(#clipHost,#clipBody) .ce-b[aria-disabled=true]{color:var(--o1);background:transparent}
+:is(#clipHost,#clipBody) .ce-b.pri{color:var(--ac)}
+:is(#clipHost,#clipBody) .ce-b.bad{color:var(--red)}
+/* The recording picker is a dropdown: a dark well, like the tempo and search boxes. */
+:is(#clipHost,#clipBody) .ce-b.ce-clip{background:var(--ch-well) padding-box;color:var(--text)}
+:is(#clipHost,#clipBody) .ce-b.ce-clip:is(:hover,:focus-visible,:active,[aria-expanded="true"]):not([aria-disabled=true]){
+  background:linear-gradient(var(--ch-well),var(--ch-well)) padding-box,var(--grad) border-box;
+}
+/* Waveform: no framed card, just a dark well with the ruler as a flat strip on top. */
+:is(#clipHost,#clipBody) .ce-stage{gap:6px;padding:8px 8px 0}
+:is(#clipHost,#clipBody) .ce-card,
+:is(#clipHost,#clipBody) .ce-card:is(:hover,:focus-within,:active):not(.ce-off){border:0;border-radius:6px;background:transparent}
+:is(#clipHost,#clipBody) .ce-card-in{border-radius:6px;background:var(--ch-well)}
+:is(#clipHost,#clipBody) .ce-ov .ce-card-in{background:color-mix(in srgb,var(--crust) 60%,var(--mantle))}
+:is(#clipHost,#clipBody) .ce-rw{background:var(--mantle);border-bottom:1px solid var(--ch-sep)}
+/* Status line and its chips: flat, no pill outlines. */
+:is(#clipHost,#clipBody) .ce-st{padding:6px 10px 8px;color:var(--st0)}
+:is(#clipHost,#clipBody) .ce-chip{height:22px;padding:0 8px;border:0;border-radius:4px;background:var(--ch-hov);color:var(--st1)}
+:is(#clipHost,#clipBody) .ce-chip.warn{color:var(--yellow)}
+:is(#clipHost,#clipBody) .ce-chip.ac{color:var(--ac)}
+:is(#clipHost,#clipBody) .ce-in{border-color:transparent;border-radius:6px;background:var(--ch-well)}
+:is(#clipHost,#clipBody) .ce-in:is(:hover,:focus,:active){background:linear-gradient(var(--ch-well),var(--ch-well)) padding-box,var(--grad) border-box}
+/* Empty, loading and error states: a solid Mocha surface, filled action buttons. */
+:is(#clipHost,#clipBody) .ce-state{background:var(--mantle);gap:6px}
+:is(#clipHost,#clipBody) .ce-state .ce-big{width:44px;height:44px;border-radius:8px}
+:is(#clipHost,#clipBody) .ce-state b{font-size:14px;color:var(--text)}
+:is(#clipHost,#clipBody) .ce-state p{color:var(--st0);line-height:1.5}
+:is(#clipHost,#clipBody) .ce-state .ce-acts{gap:6px;margin-top:8px}
+:is(#clipHost,#clipBody) .ce-state .ce-b{height:30px;padding:0 12px;background:var(--ch-hov) padding-box;color:var(--text)}
+:is(#clipHost,#clipBody) .ce-state .ce-b.pri{background:var(--ac) padding-box;color:var(--crust);font-weight:600}
+:is(#clipHost,#clipBody) .ce-state .ce-b:is(:hover,:focus-visible):not([aria-disabled=true]){background:linear-gradient(var(--ch-hov),var(--ch-hov)) padding-box,var(--grad) border-box;color:var(--text)}
+:is(#clipHost,#clipBody) .ce-state .ce-b.pri:is(:hover,:focus-visible):not([aria-disabled=true]){background:linear-gradient(var(--ac),var(--ac)) padding-box,var(--grad) border-box;color:var(--crust)}
+:is(#clipHost,#clipBody) .ce-drop{border-radius:6px}
+/* In the dock: the editor lies flush on the dock's own surface, the same one the Devices tab sits on,
+   under the tab row's hairline. Its bars go clear so no second, darker box shows, the waveform keeps
+   its dark well, and the tool row scrolls sideways instead of clipping keys. */
+#clipBody .ce-root,
+#clipBody :is(.ce-bar,.ce-state){background:transparent}
+#clipBody .ce-bar{overflow-x:auto;padding:4px 8px}
+#clipBody .ce-stage{padding:6px 8px 0}
+#clipBody .ce-st{padding:4px 10px 6px}
+
+/* ================================================================ Patchbay */
+/* The view sits flush: a flat header row, then one mantle surface for the grid. */
+:root:not(#a):not(#b):not(#c) .card.patchwrap{padding:0 0 10px;border-radius:0;background:transparent}
+:root:not(#a):not(#b):not(#c) .patchh{
+  min-height:34px;margin:0 0 8px;padding:0 2px;gap:6px 12px;border-bottom:0;flex-wrap:wrap;
+}
+.patchh h2{font-size:15px}
+.patchh small{min-width:0;font-size:12px;color:var(--st0)}
+/* Tracks / Channel grid: the top bar's view switch, one dark well, the open one filled. */
+:root:not(#a):not(#b):not(#c) #pbMode{height:30px;padding:2px;gap:2px;box-sizing:border-box;border:0;border-radius:8px;background:var(--ch-well)}
+:root:not(#a):not(#b):not(#c) #pbMode button{height:26px;padding:0 12px;border-radius:6px;font-size:12px;font-weight:600}
+:root:not(#a):not(#b):not(#c) #pbMode button:not(.on,[aria-pressed="true"]){color:var(--st1)}
+
+/* Tracks matrix */
+:root:not(#a):not(#b):not(#c) .patchwrap>.patch{border-radius:6px;background:var(--mantle)}
+.pgx,.pgh{background:var(--mantle)}
+.pgx{padding:0 8px 6px}
+.pgh{padding:0 0 6px}
+.pgh span{color:var(--st0)}
+.pgh.used span{color:var(--text)}
+/* Row labels: plain text rows, no box. The sticky column stays opaque so cells slide under it. */
+:root:not(#a):not(#b):not(#c) .pgr{
+  height:26px;padding:0 8px;gap:6px;border:var(--edge-width) solid transparent;border-radius:4px;
+  background:var(--mantle) padding-box;color:var(--text);transition:background var(--t) var(--ease);
+}
+:root:not(#a):not(#b):not(#c) .pgr.ret{border-color:transparent;color:var(--st1)}
+:root:not(#a):not(#b):not(#c) .pgr.ret b{color:var(--ac2)}
+:root:not(#a):not(#b):not(#c) .pgr:hover{border-color:transparent;background:linear-gradient(var(--ch-hov),var(--ch-hov)) padding-box}
+:root:not(#a):not(#b):not(#c) .pgr::after{content:none}
+:root:not(#a):not(#b):not(#c) .pgr .i{width:14px;height:14px;color:var(--o1)}
+/* Cells: flat dark squares, a wire fills with the accent by its level, the edge only on hover or editing. */
+:root:not(#a):not(#b):not(#c) .pc{border-radius:4px}
+:root:not(#a):not(#b):not(#c) .pc:not(.na){
+  border:var(--edge-width) solid transparent!important;
+  background:linear-gradient(var(--fill),var(--fill)) padding-box!important;
+}
+:root:not(#a):not(#b):not(#c) .pc.on{--fill:color-mix(in srgb,var(--ac) calc(14% + var(--lv,0) * 40%),var(--pgc));color:var(--text);font-weight:600}
+:root:not(#a):not(#b):not(#c) .pc.pre:not(.na){border-style:dashed!important;border-color:color-mix(in srgb,var(--peach) 55%,transparent)!important}
+:root:not(#a):not(#b):not(#c) .pc:not(.na):is(:hover,:active,.sel,.cur,.drag,.edit,.drop){
+  border-style:solid!important;border-color:transparent!important;
+  background:linear-gradient(var(--fill),var(--fill)) padding-box,var(--grad) border-box!important;
+}
+:root:not(#a):not(#b):not(#c) .pc:focus-visible{outline:none;box-shadow:0 0 0 2px var(--ac)}
+:root:not(#a):not(#b):not(#c) .pc.edit.bad:not(.na){background:linear-gradient(var(--fill),var(--fill)) padding-box,linear-gradient(var(--red),var(--red)) border-box!important}
+:root:not(#a):not(#b):not(#c) .pc.na{border-color:transparent;opacity:.7}
+
+/* Channel grid */
+:root:not(#a):not(#b):not(#c) .mxbar{gap:4px;min-width:0}
+:root:not(#a):not(#b):not(#c) #mxBar .btn{
+  height:30px;padding:0 10px;gap:6px;border-color:transparent!important;background:transparent!important;
+  border-radius:6px;color:var(--st1);font-size:12px;
+}
+:root:not(#a):not(#b):not(#c) #mxBar .btn:is(:hover,:focus-visible,[aria-expanded="true"]):not(:disabled,[aria-disabled="true"]){
+  background:linear-gradient(var(--ch-hov),var(--ch-hov)) padding-box,var(--grad) border-box!important;color:var(--text);
+}
+:root:not(#a):not(#b):not(#c) #mxBar .mxkeys{padding-left:6px;font-size:11.5px;color:var(--st0)}
+.mxbody{border-radius:6px;background:var(--mantle);overflow:hidden}
+.mxtop,.mxleft,.mxcorner{background:var(--mantle)}
+.mxtop{border-bottom:1px solid var(--ch-sep)}
+/* Device group headers: flat tinted chips, no outline. */
+:root:not(#a):not(#b):not(#c) .mxgh{border-color:transparent;border-radius:4px;background:color-mix(in srgb,var(--s0) 55%,var(--mantle)) padding-box}
+:root:not(#a):not(#b):not(#c) .mxx{border-color:transparent!important;border-radius:4px;background:transparent!important}
+:root:not(#a):not(#b):not(#c) .mxx:is(:hover,:focus-visible,:active){color:var(--red);background:linear-gradient(var(--ch-hov),var(--ch-hov)) padding-box,var(--grad) border-box!important}
+.mxch{color:var(--st0)}
+.mxch.hl{color:var(--text)}
+/* Squares: dark wells, a soft accent fill when connected, the edge only on hover, focus or editing. */
+:root:not(#a):not(#b):not(#c) .mxc{
+  border:var(--edge-width) solid transparent!important;border-radius:4px;background:linear-gradient(var(--mxc),var(--mxc)) padding-box!important;
+}
+:root:not(#a):not(#b):not(#c) .mxc.on{background:linear-gradient(color-mix(in srgb,var(--ac) 16%,var(--mxc)),color-mix(in srgb,var(--ac) 16%,var(--mxc))) padding-box!important;color:var(--text)}
+:root:not(#a):not(#b):not(#c) .mxc.mu{border-style:dashed!important;border-color:color-mix(in srgb,var(--peach) 60%,transparent)!important}
+:root:not(#a):not(#b):not(#c) .mxc:is(:hover,:focus-visible,:active,.sel,.cur,.drag,.edit,.drop),
+:root:not(#a):not(#b):not(#c) .mxscroll:focus .mxc.foc{
+  border-style:solid!important;border-color:transparent!important;
+  background:linear-gradient(var(--mxc),var(--mxc)) padding-box,var(--grad) border-box!important;
+}
+:root:not(#a):not(#b):not(#c) .mxc.on:is(:hover,:focus-visible,:active,.sel,.cur,.drag,.edit,.drop),
+:root:not(#a):not(#b):not(#c) .mxscroll:focus .mxc.on.foc{
+  background:linear-gradient(color-mix(in srgb,var(--ac) 16%,var(--mxc)),color-mix(in srgb,var(--ac) 16%,var(--mxc))) padding-box,var(--grad) border-box!important;
+}
+/* The level box inside a connected square: a flat dark chip. */
+:root:not(#a):not(#b):not(#c) .mxc .mxlv{
+  height:17px;border:var(--edge-width) solid transparent!important;border-radius:3px;
+  background:linear-gradient(var(--ch-well),var(--ch-well)) padding-box!important;color:var(--text);
+}
+:root:not(#a):not(#b):not(#c) .mxc .mxlv:is(:hover,:focus-visible,.edit){
+  background:linear-gradient(var(--ch-well),var(--ch-well)) padding-box,var(--grad) border-box!important;
+}
+:root:not(#a):not(#b):not(#c) .mxc.mu .mxlv{color:var(--peach)}
+
+/* Narrow windows: the header hint gives way first, so the switch never pushes past the edge. */
+@media (max-width:1100px){.patchh small{display:none}}
+@media (max-width:900px){:root:not(#a):not(#b):not(#c) #mxBar .mxkeys{display:none}}
+
+/* Hide duplicate grid hint while the empty state is visible */
+.mxbar:has(+ #mxBody .mxempty) .mxkeys{display:none}

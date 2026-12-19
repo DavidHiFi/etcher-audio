@@ -1,0 +1,96 @@
+name: Windows nightly
+on:
+  push:
+    branches: [nightly]
+  workflow_dispatch:
+concurrency:
+  group: windows-nightly-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      RUSTFLAGS: "-C target-feature=+crt-static"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            streamdeck
+          cache-on-failure: true
+      - name: Mixer and browser
+        run: node tests/js-smoke.mjs
+      - name: Build the mixer
+        run: cargo build --locked --release --bins
+      - name: Build the Stream Deck plugin
+        run: cargo build --locked --release --manifest-path streamdeck/Cargo.toml
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-binaries
+          path: |
+            target/release/*.exe
+            streamdeck/target/release/etcher-deck.exe
+      - name: Pack setup
+        run: |
+          if (!(Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup --yes --no-progress }
+          ./packaging/build.ps1 -Version "0.3.1.$(5 + [int]$env:GITHUB_RUN_NUMBER)"
+      - name: Install, upgrade, uninstall
+        run: ./packaging/smoke.ps1
+      - name: Stream Deck controls
+        run: python streamdeck/tools/test-tape.py streamdeck/target/release/etcher-deck.exe
+      - name: Stream Deck tests
+        run: cargo test --locked --release --manifest-path streamdeck/Cargo.toml
+      - uses: actions/upload-artifact@v4
+        with:
+          name: setup
+          path: packaging/out/*
+          if-no-files-found: error
+
+      - name: Mixer tests
+        run: cargo test --locked --release --lib --bin Etcher --test contract
+  release:
+    needs: windows
+    if: github.repository == 'DavidHiFi/etcher-audio' && (github.ref == 'refs/heads/nightly' || (github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'))
+    outputs:
+      tag: ${{ steps.publish.outputs.tag }}
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: setup
+          path: dist
+      - name: Publish tested nightly
+        id: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git archive --format=zip --prefix=Etcher/ -o dist/Etcher-source.zip HEAD
+          cd dist
+          sha256sum Etcher-Nightly-Setup-x64.exe Etcher.streamDeckPlugin Etcher-source.zip > SHA256SUMS.txt
+          stamp=$(date -u -d '+8 hours' +%F)
+          tag="nightly-$stamp-$GITHUB_RUN_NUMBER"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          gh release create "$tag" --prerelease --target "$GITHUB_SHA" --title "Etcher nightly · $stamp" \
+            --notes-file ../packaging/nightly.md \
+            Etcher-Nightly-Setup-x64.exe Etcher.streamDeckPlugin Etcher-source.zip SHA256SUMS.txt
+
+  scan:
+    needs: release
+    permissions:
+      contents: write
+    uses: DavidHiFi/.github/.github/workflows/release-scan.yml@main
+    with:
+      tag: ${{ needs.release.outputs.tag }}
+    secrets:
+      VT_API_KEY: ${{ secrets.VT_API_KEY }}

@@ -1,0 +1,487 @@
+/* devices: Ableton 12 style pass, 18 Dec. Loaded after base.css and arrange.css.
+   Every rule starts with #devBody:not(#z) so it outranks base.css, including the
+   global edge rules there that use !important. */
+
+/* Fills: a device is --mantle with a slightly lighter title bar; a device inside a
+   rack is --base so it reads against the rack. --dvf is a cell's own fill, used under
+   the hover edge so the gradient only shows as a thin rim. */
+#devBody:not(#z){
+  --dv-hair:color-mix(in srgb,var(--s1) 60%,transparent);
+  --dv-r:6px;
+}
+#devBody:not(#z) .dev{--dvf:var(--mantle);--dvt:color-mix(in srgb,var(--s0) 45%,var(--mantle))}
+#devBody:not(#z) .mini{--dvf:var(--base);--dvt:color-mix(in srgb,var(--s0) 55%,var(--base))}
+#devBody:not(#z) .mini .mini{--dvf:var(--mantle);--dvt:color-mix(in srgb,var(--s0) 45%,var(--mantle))}
+#devBody:not(#z) .mini.macs{--dvf:color-mix(in srgb,var(--mauve) 7%,var(--base));--dvt:color-mix(in srgb,var(--mauve) 14%,var(--base))}
+
+/* ---- the chain row and the cards in it ----
+   18 Dec, slice C: every device, rack and folded strip carries the same plain edge at
+   rest (it used to be transparent, so some cards had an edge and some had none).
+   The edge is drawn as a border-box fill so hover can swap it for the gradient
+   without the card shifting. The card clips its children to its own rounded inside
+   edge with no extra margin: the old 2px clip margin let square title bars, knob
+   grids and rack rows paint over the rounded corners and stick out of them. */
+#devBody:not(#z) .chain{gap:4px;padding:6px 8px}
+#devBody:not(#z) :is(.dev,.mini){
+  border:var(--edge-width) solid transparent!important;
+  background:linear-gradient(var(--dvf),var(--dvf)) padding-box,linear-gradient(var(--edge),var(--edge)) border-box!important;
+  border-radius:var(--dv-r);
+  box-shadow:none;
+  overflow:clip;overflow-clip-margin:0;
+}
+/* Inner parts follow the inside curve of the card (outer radius less the edge). */
+#devBody:not(#z) :is(.dev,.mini)>:first-child{
+  border-top-left-radius:calc(var(--dv-r) - var(--edge-width));border-top-right-radius:calc(var(--dv-r) - var(--edge-width));
+}
+#devBody:not(#z) :is(.dev,.mini)>:last-child:not(.drz),
+#devBody:not(#z) :is(.dev,.mini)>:nth-last-child(2):has(+.drz){
+  border-bottom-left-radius:calc(var(--dv-r) - var(--edge-width));border-bottom-right-radius:calc(var(--dv-r) - var(--edge-width));
+}
+/* Hover shows the blue to mauve edge; a rack only when its own title is under the
+   pointer, so the device you point at inside it is the one that lights up. */
+#devBody:not(#z) .dev:not(.rack,.fold):hover,
+#devBody:not(#z) .dev:is(.rack,.fold):has(>.fxe:hover),
+#devBody:not(#z) .mini:not(.rack,.fold):hover,
+#devBody:not(#z) .mini:is(.rack,.fold):has(>.mh:hover),
+#devBody:not(#z) .dev.dpick:not(:has(.mini.dpick)),
+#devBody:not(#z) .mini.dpick{
+  background:linear-gradient(var(--dvf),var(--dvf)) padding-box,var(--grad) border-box!important;
+}
+#devBody:not(#z) .dev.dropl{box-shadow:inset 3px 0 0 var(--ac)}
+#devBody:not(#z) .dev.dropr{box-shadow:inset -3px 0 0 var(--ac)}
+
+/* Width: a built-in device is as wide as its knobs, up to 640px, then scrolls inside.
+   A width dragged from the right edge (etcher.devw) is set inline with .sized and has
+   no cap here: fx.js clamps it to keep the title controls in view. */
+#devBody:not(#z) .dev{container-type:normal}
+#devBody:not(#z) .dev:not(.rack,.plug,.fold){width:max-content;min-width:200px;max-width:640px}
+#devBody:not(#z) .mini:not(.rack,.plug,.note,.fold){width:max-content;min-width:120px;max-width:640px}
+#devBody:not(#z) :is(.dev,.mini).sized:not(.fold){max-width:none!important}
+#devBody:not(#z) .dev.sized:not(.fold){min-width:210px}
+#devBody:not(#z) .mini.sized:not(.fold){min-width:140px}
+
+/* ---- title bars: flat, one hairline under them ---- */
+#devBody:not(#z) .dev>.fxe{
+  display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:"sw nm tl" "wk wk wk";align-items:center;
+  min-height:30px;padding:3px 4px 3px 8px;gap:0 6px;
+  background:var(--dvt)!important;border:0!important;border-bottom:1px solid var(--dv-hair)!important;
+}
+#devBody:not(#z) .dev:is(.plug,.fold)>.fxe:last-of-type{border-bottom:0!important}
+#devBody:not(#z) .dev>.fxe .tx b{font-size:12.5px;font-weight:600;color:var(--text)}
+#devBody:not(#z) .dev.off>.fxe .tx b{color:var(--st0)}
+#devBody:not(#z) .dev>.fxe .nmb{border:0!important;background:transparent!important;padding:0;min-width:0}
+#devBody:not(#z) .dev>.fxe .nmb:focus-visible{outline:2px solid var(--ac);outline-offset:1px}
+#devBody:not(#z) .dev>.fxe>.sw{justify-self:start}
+/* The work meter (gain reduction and the like) is one short line under the title. */
+#devBody:not(#z) .dev>.fxe .wk{display:flex;align-items:center;gap:8px;height:14px;padding:0 0 2px;margin-top:1px}
+#devBody:not(#z) .dev>.fxe .wk:empty{display:none}
+#devBody:not(#z) .dev>.fxe .wk small{flex:none;font-size:10.5px;line-height:12px;color:var(--o1)}
+#devBody:not(#z) .dev>.fxe .wk .meter{flex:1;height:3px;margin:0;border-radius:2px;background:var(--s0)}
+#devBody:not(#z) .dev>.fxe .wk .meter i{border-radius:2px}
+#devBody:not(#z) .mini>.mh{
+  height:26px;gap:6px;padding:0 4px 0 8px;
+  background:var(--dvt)!important;border:0!important;border-bottom:1px solid var(--dv-hair)!important;
+  border-radius:calc(var(--dv-r) - 2px) calc(var(--dv-r) - 2px) 0 0;
+}
+#devBody:not(#z) .mini>.mh:last-child{border-bottom:0!important;border-radius:calc(var(--dv-r) - 2px)}
+#devBody:not(#z) .mini>.mh b{font-size:12px;font-weight:600;color:var(--text)}
+#devBody:not(#z) .mini.off>.mh b{color:var(--st0)}
+
+/* Title tools sit flat until pointed at, then get the gradient edge. */
+#devBody:not(#z) :is(.fxe .tools,.mh) .icob{
+  width:22px;height:22px;border-radius:5px;color:var(--st0);
+  border:var(--edge-width) solid transparent!important;background:transparent!important;
+}
+#devBody:not(#z) :is(.fxe .tools,.mh) .icob svg{width:13px;height:13px}
+#devBody:not(#z) :is(.fxe .tools,.mh) .icob:is(:hover,:focus-visible):not(:disabled){
+  color:var(--text);background:linear-gradient(var(--dvt),var(--dvt)) padding-box,var(--grad) border-box!important;
+}
+#devBody:not(#z) :is(.fxe .tools,.mh) .icob:active:not(:disabled){color:var(--crust);background:var(--grad) border-box!important}
+#devBody:not(#z) .fxe .tools .icob:disabled{opacity:.3;cursor:default}
+#devBody:not(#z) .fxe .tools{gap:2px}
+
+/* Power: filled with the accent when on, a flat well when off. */
+#devBody:not(#z) .dev>.fxe>.sw{
+  --dot:10px;width:30px;height:18px;
+  border:var(--edge-width) solid transparent!important;background:linear-gradient(var(--s0),var(--s0)) padding-box!important;
+}
+#devBody:not(#z) .dev>.fxe>.sw::before{top:2px;background:var(--o1)}
+#devBody:not(#z) .dev>.fxe>.sw[aria-checked="true"]{background:var(--grad) border-box!important}
+#devBody:not(#z) .dev>.fxe>.sw[aria-checked="true"]::before{background:var(--crust)}
+#devBody:not(#z) .dev>.fxe>.sw:is(:hover,:focus-visible):not([aria-checked="true"]){background:linear-gradient(var(--s0),var(--s0)) padding-box,var(--grad) border-box!important}
+#devBody:not(#z) .dev>.fxe>.sw[aria-checked="true"]:is(:hover,:focus-visible){box-shadow:0 0 0 2px var(--dvt),0 0 0 3px var(--lavender)}
+#devBody:not(#z) .mini .mpw{
+  width:12px;height:12px;border:0!important;border-radius:50%;
+  background:var(--grad)!important;box-shadow:none;
+}
+#devBody:not(#z) .mini.off>.mh .mpw{background:var(--s1)!important}
+#devBody:not(#z) .mini .mpw:is(:hover,:focus-visible){box-shadow:0 0 0 2px var(--dvt),0 0 0 3px var(--lavender)}
+#devBody:not(#z) .mini .mpw:disabled{opacity:.6}
+
+/* ---- the knob grid ---- */
+#devBody:not(#z) :is(.dev,.mini)>.mb{
+  flex:1;display:grid;grid-auto-flow:column;grid-template-rows:repeat(var(--rows,2),max-content);
+  grid-auto-columns:minmax(80px,max-content);gap:2px;align-content:start;justify-content:start;
+  padding:4px 6px 6px;min-height:0;overflow-x:auto;overflow-y:hidden;
+}
+#devBody:not(#z) :is(.dev,.mini)>.mb.tight{overflow-y:auto}
+#devBody:not(#z) .mini.note>.mb{grid-auto-flow:row;grid-template-rows:none;grid-auto-columns:auto;overflow-y:auto}
+#devBody:not(#z) :is(.dev,.mini)>.mb>small{color:var(--st0);font-size:11.5px;line-height:1.35;padding:2px 4px;max-width:260px}
+#devBody:not(#z) :is(.dev,.mini).off>.mb{opacity:.55}
+
+/* One cell: the label (up to two lines), the control, the value. */
+#devBody:not(#z) .mb>.mp{
+  display:grid;grid-template-rows:26px 30px 15px;justify-items:center;align-items:center;gap:0;
+  margin:0;padding:3px 2px 2px;min-width:0;
+  border:var(--edge-width) solid transparent!important;background:transparent!important;border-radius:6px;
+  color:var(--st0);font-size:11px;text-align:center;cursor:ns-resize;
+}
+#devBody:not(#z) .mb>.mp>span{
+  align-self:end;max-width:84px;line-height:13px;white-space:normal;overflow:hidden;
+  display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow-wrap:anywhere;word-break:normal;
+}
+#devBody:not(#z) .mb>.mp>em{
+  grid-row:3;max-width:120px;font-style:normal;font-size:12px;line-height:16px;color:var(--text);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums;cursor:text;
+}
+#devBody:not(#z) .mb>.mp .mpin{width:74px;height:20px;padding:0 4px;font-size:12px;text-align:center;grid-row:3}
+#devBody:not(#z) .mb>.mp:is(:hover,:focus-visible,.drag){
+  color:var(--st1);background:linear-gradient(var(--dvf),var(--dvf)) padding-box,var(--grad) border-box!important;
+}
+#devBody:not(#z) .mb>.mp:focus-visible{outline:none;box-shadow:none}
+/* The knob: track, value arc and pointer. */
+#devBody:not(#z) .mb>.mp>i{
+  grid-row:2;position:static;display:block;width:28px;height:28px;margin:0;padding:0;
+  border-radius:0;background:none;overflow:visible;transform:none;
+}
+#devBody:not(#z) .mb>.mp>i svg{display:block;width:100%;height:100%;fill:none;stroke-linecap:round}
+#devBody:not(#z) .mb>.mp .kt{stroke:var(--s1);stroke-width:4}
+#devBody:not(#z) .mb>.mp .kv{stroke:var(--ac);stroke-width:4}
+#devBody:not(#z) .mb>.mp .kp{stroke:var(--text);stroke-width:2.5;transform-box:view-box;transform-origin:20px 20px}
+#devBody:not(#z) .mb>.mp:is(:hover,.drag) .kv{stroke:var(--lavender)}
+#devBody:not(#z) .mb>.mp.drag>em{color:var(--ac)}
+/* A switch: a pill filled with the accent and dark text when on. */
+#devBody:not(#z) .mb>.mp.tg{cursor:pointer}
+#devBody:not(#z) .mb>.mp.tg>em{
+  grid-row:2;min-width:44px;height:22px;padding:0 10px;border-radius:999px;
+  background:var(--s0);color:var(--st1);font-size:11.5px;line-height:22px;font-weight:600;cursor:pointer;
+}
+#devBody:not(#z) .mb>.mp.tg[aria-checked="true"]>em{background:var(--grad);color:var(--crust)}
+/* A pick list: the choice in a small well; a click steps to the next one. */
+#devBody:not(#z) .mb>.mp.pk{cursor:pointer;grid-template-rows:26px 45px}
+#devBody:not(#z) .mb>.mp.pk>em{
+  grid-row:2;align-self:center;max-width:74px;padding:3px 6px;border-radius:5px;
+  background:color-mix(in srgb,var(--s0) 80%,var(--dvf));color:var(--text);font-size:11.5px;line-height:14px;
+  white-space:normal;text-align:center;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;cursor:pointer;
+}
+/* A setting a macro moves shows the macro's colour and does not take a drag. */
+#devBody:not(#z) .mb>.mp.driven{cursor:default}
+#devBody:not(#z) .mb>.mp.driven>em{color:var(--mauve);cursor:default}
+#devBody:not(#z) .mb>.mp.driven .kv{stroke:var(--mauve)}
+/* Sidechain cells: the strip pick and Post or Pre, in the same cell size. */
+#devBody:not(#z) .mb>.mp.scmrow{cursor:default;grid-template-rows:26px 45px}
+#devBody:not(#z) .mb>.mp.scmrow>:not(span){grid-row:2;align-self:center}
+#devBody:not(#z) .mb>.mp.scmrow .sel-b,#devBody:not(#z) .mb>.mp.scmrow>[style]{width:76px!important;max-width:76px;height:24px!important;font-size:11px!important}
+#devBody:not(#z) .mb>.mp.scmrow .seg{padding:1px;gap:1px;border-width:1px!important}
+#devBody:not(#z) .mb>.mp.scmrow .seg button{height:22px;padding:0 6px;font-size:11px}
+
+/* A tall panel (330px and up) gets bigger knobs. */
+#v-mixer .devp.tall #devBody:not(#z) .mb:not(.tight)>.mp{grid-template-rows:26px 38px 16px}
+#v-mixer .devp.tall #devBody:not(#z) .mb:not(.tight)>.mp>i{width:36px;height:36px}
+#v-mixer .devp.tall #devBody:not(#z) .mb:not(.tight)>.mp:is(.pk,.scmrow){grid-template-rows:26px 54px}
+
+/* The track card above the chain stays one slim line. */
+#devBody:not(#z) .chd{margin:4px 8px 0;border-radius:8px}
+/* Folded, it only repeated the track name the dock bar already shows ("Devices on
+   TLM 103"), so it is gone; the chain's ... menu has Show Chain Meters to bring it back. */
+#devBody:not(#z) .chd.min{display:none!important}
+#devBody:not(#z) .chd .row{padding:2px 8px;min-height:28px}
+
+/* ---- racks: the inner chain stays readable ---- */
+/* No scrollbar-width here: in WebView2 any value other than auto switches the bar to
+   Windows' plain grey one and drops the gradient thumb every other scroller has. */
+#devBody:not(#z) .rkrow{gap:4px;padding:4px;overflow:auto;scrollbar-width:auto}
+#devBody:not(#z) .mini .mini>.mh{height:24px}
+#devBody:not(#z) .mini.rack>.rkrow{padding:4px}
+#devBody:not(#z) .rkrow>.none{color:var(--st0)}
+
+/* ---- plug-ins: power, name, the wrench in the title, and an open-window button ---- */
+#devBody:not(#z) .dev.plug:not(.fold){width:max-content;min-width:190px;max-width:280px}
+#devBody:not(#z) .mini.plug:not(.fold){width:max-content;min-width:140px;max-width:240px;align-self:stretch}
+#devBody:not(#z) .mini.plug>.mh{height:26px;padding:0 4px 0 8px}
+#devBody:not(#z) .pgb{flex:1;display:grid;align-content:start;justify-items:start;gap:6px;padding:8px 10px;min-height:0;overflow:hidden}
+#devBody:not(#z) .pgb .pgf{color:var(--st0);font-size:11.5px}
+#devBody:not(#z) .pgb .pgo{
+  height:26px;gap:6px;padding:0 10px;font-size:12px;color:var(--text);border-radius:6px;
+  border:var(--edge-width) solid transparent!important;background:linear-gradient(var(--s0),var(--s0)) padding-box!important;
+}
+#devBody:not(#z) .pgb .pgo svg{width:14px;height:14px}
+#devBody:not(#z) .pgb .pgo:is(:hover,:focus-visible){background:linear-gradient(var(--s0),var(--s0)) padding-box,var(--grad) border-box!important}
+#devBody:not(#z) .pgb .pgo:active{background:var(--grad) border-box!important;color:var(--crust)}
+#devBody:not(#z) .mini .pgb{padding:6px 8px;gap:4px}
+#devBody:not(#z) .pgb .pgtools{display:flex;flex-wrap:wrap;gap:4px}
+#devBody:not(#z) .pgb .pgtools .pgo{border-color:var(--s1)!important;border-radius:999px}
+#devBody:not(#z) .pgb .pgtools .pgo:is(:hover,:focus-visible):not(:disabled){border-color:transparent!important}
+#devBody:not(#z) .pgb .pgtools .pgo[aria-pressed="true"]{color:var(--crust);border-color:transparent!important;background:var(--grad) border-box!important}
+#devBody:not(#z) .pgb .pgtools .pgo:disabled{opacity:.4;cursor:default}
+#devBody:not(#z) .pgb .pgstatus{color:var(--st0);font-size:11px;overflow-wrap:anywhere}
+#devBody:not(#z) .pgb .pgstatus.error{color:var(--red)}
+
+/* ---- folded: a narrow full-height bar with power, the unfold arrow and the
+   whole name running down it ---- */
+#devBody:not(#z) .dev.fold{width:34px!important;min-width:0;max-width:34px}
+#devBody:not(#z) .dev.fold>.fxe{
+  flex:1;display:flex;flex-direction:column;align-items:center;gap:4px;padding:6px 0;
+  border-bottom:0!important;border-radius:calc(var(--dv-r) - 2px);
+}
+#devBody:not(#z) .dev.fold>.fxe>.sw{order:-2;transform:rotate(-90deg);margin:6px 0}
+#devBody:not(#z) .dev.fold>.fxe .tools{order:-1;display:flex;flex-direction:column;margin:0}
+#devBody:not(#z) .dev.fold>.fxe .tools>:not(.fdb,.plg){display:none}
+#devBody:not(#z) .dev.fold>.fxe .wk{display:none}
+#devBody:not(#z) .mini.fold{width:30px!important;min-width:0;max-width:30px;align-self:stretch}
+#devBody:not(#z) .mini.fold>.mh{
+  flex:1;height:auto;flex-direction:column;align-items:center;gap:3px;padding:5px 0;
+  border-bottom:0!important;border-radius:calc(var(--dv-r) - 2px);
+}
+#devBody:not(#z) .mini.fold>.mh .mpw{order:-2;margin:0;flex:none}
+#devBody:not(#z) .mini.fold>.mh .fdb{flex:none;height:16px}
+#devBody:not(#z) .mini.fold>.mh .mpw{width:10px;height:10px}
+#devBody:not(#z) .mini.fold>.mh b{font-size:11.5px}
+#devBody:not(#z) .mini.fold>.mh .fdb{order:-1}
+#devBody:not(#z) .mini.fold>.mh .icob:not(.fdb,.plg),#devBody:not(#z) .mini.fold>.mh .lat{display:none}
+/* The plug-in wrench: tinted with the accent so it reads at a glance, on the open
+   title bar and on the folded strip alike (under the power, above the unfold arrow). */
+#devBody:not(#z) .plg{color:var(--ac)}
+#devBody:not(#z) .mini.fold>.mh .plg{order:-1;flex:none;width:22px;height:22px;margin:0}
+#devBody:not(#z) .mini.fold>.mh .fdb{margin:0}
+#devBody:not(#z) .dev.fold>.fxe .tools{gap:2px}
+#devBody:not(#z) .dev.fold>.fxe .tools .plg{order:-1}
+/* The name reads top to bottom in sideways text, ends in an ellipsis only when the
+   panel is too short for it, and keeps its tooltip with the full name. */
+#devBody:not(#z) .dev.fold>.fxe .nmb{
+  order:0;flex:1;min-height:0;display:block;padding:0;overflow:hidden;writing-mode:vertical-rl;text-align:start;
+}
+#devBody:not(#z) .dev.fold>.fxe .nmb .tx{display:block;height:100%}
+#devBody:not(#z) .dev.fold>.fxe .nmb .tx small{display:none}
+#devBody:not(#z) .dev.fold>.fxe .nmb .tx b,
+#devBody:not(#z) .mini.fold>.mh b{
+  display:block;flex:1;min-height:0;max-height:100%;writing-mode:vertical-rl;text-align:start;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px;font-weight:600;line-height:20px;
+}
+#devBody:not(#z) .dev.fold>.fxe .nmb .tx b{height:100%}
+#devBody:not(#z) .fdb svg{transform:rotate(90deg)}
+#devBody:not(#z) .fold .fdb svg{transform:rotate(-90deg)}
+
+/* ---- the add tile at the end of the chain: filled, edge on hover only ---- */
+#devBody:not(#z) .dtail{border:var(--edge-width) solid var(--edge)!important;background:color-mix(in srgb,var(--mantle) 70%,transparent);border-radius:var(--dv-r)}
+#devBody:not(#z) .dtail:is(:hover,:focus-within){border-color:transparent!important;background:linear-gradient(color-mix(in srgb,var(--mantle) 70%,var(--base)),color-mix(in srgb,var(--mantle) 70%,var(--base))) padding-box,var(--grad) border-box}
+#devBody:not(#z) .dtail.dropt{border-color:var(--ac)}
+
+/* ---- a short panel: slimmer title bars; the cells go slim through .tight ---- */
+#v-mixer .devp.compact #devBody:not(#z) .dev>.fxe{min-height:28px;padding-top:2px;padding-bottom:2px}
+#v-mixer .devp.compact #devBody:not(#z) .mini>.mh{height:24px}
+#v-mixer .devp.compact #devBody:not(#z) .chain{padding:4px 8px}
+#v-mixer .devp.compact #devBody:not(#z) :is(.dev,.mini)>.mb{padding:3px 4px 4px}
+#v-mixer .devp.compact #devBody:not(#z) .pgb .pgf{display:none}
+#v-mixer .devp.compact #devBody:not(#z) .pgb{padding:4px 6px}
+
+/* ---- slim cells: a body too short for a full row (fitMinis adds .tight) puts the
+   knob beside its label and value, about 34px tall, still dragged and reset the same ---- */
+#devBody:not(#z) .mb.tight{grid-auto-columns:112px;padding-top:2px;padding-bottom:2px;overflow-y:auto}
+#devBody:not(#z) .mb.tight>.mp{
+  grid-template-columns:26px minmax(0,1fr);grid-template-rows:13px 15px;column-gap:5px;
+  justify-items:start;align-items:center;padding:1px 4px 1px 2px;text-align:start;
+}
+#devBody:not(#z) .mb.tight>.mp>span{grid-column:2;grid-row:1;align-self:end;display:block;white-space:nowrap;text-overflow:ellipsis;-webkit-line-clamp:unset;line-height:13px;font-size:10.5px}
+#devBody:not(#z) .mb.tight>.mp>i{grid-column:1;grid-row:1/3;width:26px;height:26px}
+#devBody:not(#z) .mb.tight>.mp>em{grid-column:2;grid-row:2;font-size:11.5px;line-height:15px}
+#devBody:not(#z) .mb.tight>.mp .mpin{grid-column:2;grid-row:2;width:70px;height:16px}
+#devBody:not(#z) .mb.tight>.mp:is(.tg,.pk,.scmrow){grid-template-columns:minmax(0,1fr);grid-template-rows:13px 17px}
+#devBody:not(#z) .mb.tight>.mp:is(.tg,.pk,.scmrow)>span{grid-column:1}
+#devBody:not(#z) .mb.tight>.mp.tg>em{grid-column:1;grid-row:2;height:17px;line-height:17px;min-width:40px;padding:0 8px;font-size:11px}
+#devBody:not(#z) .mb.tight>.mp.pk>em{grid-column:1;grid-row:2;display:block;max-width:96px;padding:0 6px;line-height:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#devBody:not(#z) .mb.tight>.mp.scmrow>:not(span){grid-column:1;grid-row:2}
+#devBody:not(#z) .mb.tight>.mp.scmrow .sel-b,#devBody:not(#z) .mb.tight>.mp.scmrow>[style]{height:18px!important}
+#devBody:not(#z) .mb.tight>.mp.scmrow .seg button{height:16px}
+
+/* The add tile is a plus button; the Select puts .addfx on the button itself, so the
+   base rules for ".addfx .sel-b" never matched and a bare chevron showed. */
+#devBody:not(#z) .dtail:not(.only){width:48px;padding:6px}
+#devBody:not(#z) .dtail .sel-b{width:36px;height:36px;padding:0;display:grid;place-items:center;justify-content:center;border-radius:6px;color:var(--st1)}
+#devBody:not(#z) .dtail:not(.only) .sel-b>span{font-size:0}
+#devBody:not(#z) .dtail:not(.only) .sel-b>span::before{content:"+";font-size:19px;line-height:1}
+#devBody:not(#z) .dtail:not(.only) .sel-b>svg{display:none}
+#devBody:not(#z) .dtail.only .sel-b{width:auto;padding:0 12px;gap:6px;display:inline-flex}
+
+/* Racks inside racks: every inner device keeps room for one row of slim knobs, and
+   the outer rack scrolls down to them instead of squashing them out of sight. */
+#devBody:not(#z) .rkrow .mini.rack:not(.fold){min-height:max-content}
+#devBody:not(#z) .mini.rack .mini:not(.fold,.rack,.plug){min-height:70px}
+#devBody:not(#z) .mini.rack .mini.plug:not(.fold){min-height:56px}
+
+/* A folded device shows only its bar: no knobs, no plug-in body, no inner chain. */
+#devBody:not(#z) :is(.dev,.mini).fold>:not(.fxe,.mh,.drz){display:none!important}
+
+/* ---- scrollbars: the same blue-to-mauve thumb as the rest of the app. Standard
+   scrollbar-width/-color are kept at auto on purpose: setting either one makes
+   WebView2 skip these rules and draw a flat grey bar. ---- */
+#devBody:not(#z),#devBody:not(#z) :is(.chain,.rkrow,.mb,.rk,.fxp,.pgb){scrollbar-width:auto;scrollbar-color:auto}
+#devBody:not(#z)::-webkit-scrollbar,#devBody:not(#z) :is(.chain,.rkrow,.mb,.rk,.fxp,.pgb)::-webkit-scrollbar{width:10px;height:10px}
+#devBody:not(#z)::-webkit-scrollbar-track,#devBody:not(#z) :is(.chain,.rkrow,.mb,.rk,.fxp,.pgb)::-webkit-scrollbar-track{background:color-mix(in srgb,var(--s0) 35%,transparent);border-radius:999px}
+#devBody:not(#z)::-webkit-scrollbar-corner,#devBody:not(#z) :is(.chain,.rkrow,.mb,.rk,.fxp,.pgb)::-webkit-scrollbar-corner{background:transparent}
+#devBody:not(#z)::-webkit-scrollbar-thumb,#devBody:not(#z) :is(.chain,.rkrow,.mb,.rk,.fxp,.pgb)::-webkit-scrollbar-thumb{
+  border:2px solid transparent;border-radius:999px;background:linear-gradient(180deg,var(--ac),var(--ac2)) padding-box;
+}
+#devBody:not(#z)::-webkit-scrollbar-thumb:horizontal,#devBody:not(#z) :is(.chain,.rkrow,.mb,.rk,.fxp,.pgb)::-webkit-scrollbar-thumb:horizontal{
+  background:linear-gradient(90deg,var(--ac),var(--ac2)) padding-box;
+}
+#devBody:not(#z)::-webkit-scrollbar-thumb:hover,#devBody:not(#z) :is(.chain,.rkrow,.mb,.rk,.fxp,.pgb)::-webkit-scrollbar-thumb:hover{border-width:1px}
+
+/* ---- the resize grip on every device's right edge: a wider grab zone, a faint
+   gradient line when the device is hovered, bright while it is grabbed ---- */
+#devBody:not(#z) .drz{width:12px;right:0}
+#devBody:not(#z) .drz::after{background:var(--grad);opacity:0;left:5px;width:3px;border-radius:2px;transition:opacity .15s}
+#devBody:not(#z) :is(.dev,.mini):hover>.drz::after{opacity:.3}
+#devBody:not(#z) .drz:is(:hover,:focus-visible,:active)::after{opacity:.9}
+
+/* ---- the wrench lights up with the gradient on hover ---- */
+#devBody:not(#z) .plg:is(:hover,:focus-visible){color:var(--crust);background:var(--grad)!important}
+
+/* Bottom panel: keep the view, current track, and chain controls in one rail. */
+#v-mixer #devPanel {
+  --control-fill: var(--mantle);
+  margin-top: 8px;
+}
+
+#v-mixer #devPanel .devh {
+  padding: 6px 10px;
+  background: var(--base);
+  border-radius: calc(var(--r-box) - var(--edge-width)) calc(var(--r-box) - var(--edge-width)) 0 0;
+}
+
+#v-mixer #devPanel .dtabs {
+  gap: 4px;
+}
+
+#v-mixer #devPanel .dtab {
+  --control-fill: var(--mantle);
+  height: 28px;
+  padding-inline: 10px;
+  border-radius: 999px;
+}
+
+#v-mixer #devPanel .dtab.on {
+  border-color: var(--lavender) !important;
+  color: var(--text);
+}
+
+#v-mixer #devPanel .dtab:focus-visible {
+  border-color: var(--ac) !important;
+}
+
+#v-mixer #devPanel .devh h2 {
+  flex: 1;
+  margin-inline: 4px auto;
+  color: var(--st1);
+  font-weight: 500;
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+#v-mixer #devPanel .devh .devfx {
+  flex: 0 1 364px;
+  justify-content: flex-end;
+}
+
+#v-mixer #devPanel #devFx > .sel-b {
+  flex: 1;
+  min-width: 0;
+  max-width: 230px;
+}
+
+#v-mixer #devPanel #devFx .preRow {
+  gap: 3px;
+}
+
+#v-mixer #devPanel #devFx .pre {
+  border-radius: 999px;
+}
+
+#v-mixer #devPanel #devFx .pre.on {
+  border-color: var(--lavender) !important;
+  color: var(--text);
+}
+
+#v-mixer #devPanel .devh .icob {
+  flex: none;
+  border-radius: 999px;
+}
+
+#v-mixer #devPanel #devGrip::before {
+  opacity: .5;
+}
+
+#v-mixer #devPanel #devGrip:is(:hover,:focus-visible)::before,
+#v-mixer #devPanel.drag #devGrip::before {
+  opacity: 1;
+}
+
+@container (max-width: 420px) {
+  #v-mixer #devPanel .devh .devfx {
+    flex: 1 1 100%;
+  }
+  #v-mixer #devPanel #devFx > .sel-b {
+    max-width: none;
+  }
+}
+
+/* Keep scrollbar space for long chains without drawing an empty track. */
+#devBody:not(#z) :is(.chain,.rkrow) {
+  overflow-x: auto;
+}
+
+#devBody:not(#z) .chain {
+  gap: 8px;
+  padding: 8px 10px;
+}
+
+#v-mixer .devp.compact #devBody:not(#z) .chain {
+  padding: 6px 10px;
+}
+
+#devBody:not(#z) .rkrow {
+  gap: 8px;
+  padding: 6px;
+}
+
+/* The resize handle has its own space beside the title tools and controls. */
+#devBody:not(#z) .dev:not(.fold) > .fxe,
+#devBody:not(#z) .mini:not(.fold) > .mh {
+  padding-right: 14px;
+}
+
+/* Keep vertical scrollbar thumbs beside the resize hit area. */
+#devBody:not(#z) :is(.dev,.mini) > :is(.mb,.rkrow,.pgb,.rk) {
+  margin-right: 12px;
+}
+
+#devBody:not(#z) :is(.dev,.mini) > .mb,
+#devBody:not(#z) .pgb {
+  overflow-y: auto;
+}
+
+#devBody:not(#z) .mb:not(.tight) > .mp {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+#devBody:not(#z) .mb > .mp > :is(span,em) {
+  min-width: 0;
+}
+
+#devBody:not(#z) .mb.tight > .mp > :is(span,em) {
+  max-width: 100%;
+}
+
+#devBody:not(#z) .dtail.dropt {
+  border-color: var(--ac) !important;
+}

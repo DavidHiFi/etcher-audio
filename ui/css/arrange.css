@@ -1,0 +1,150 @@
+/* ---- Arrangement: tracks down the left, time across the top (Live 12, cleaner).
+   18 Dec flat pass: no outer card and no inner framed box. The view sits flush like Session:
+   a flat tool row, then one mantle surface split by 1px hairlines. Tool buttons use the top bar's
+   grammar from chrome.css (no edge at rest, the blue-to-mauve edge on hover and keyboard focus,
+   on states filled with dark words). base.css paints control edges with !important rules worth
+   two ids, so control rules here start with three :not(#id) steps on :root, as chrome.css does. */
+#v-mixer #arrArea:not([hidden]){display:flex;flex-direction:column;flex:1;min-height:0;min-width:0;padding-bottom:10px}
+#v-mixer #arrArea.vin{animation:dockin var(--dock-t,200ms) var(--ease) both}
+
+/* The old card frame: no edge, no fill, no hover outline. */
+.arrwrap{display:flex;flex-direction:column;flex:1;min-height:0;min-width:0;padding:0;overflow:hidden}
+:root:not(#a):not(#b):not(#c) .card.arrwrap{border:0;border-radius:0;background:transparent}
+:root:not(#a):not(#b):not(#c) .card.arrwrap:hover{border-color:transparent}
+:root:not(#a):not(#b):not(#c) .card.arrwrap::after{content:none}
+
+/* ---- tool row */
+.arrbar{flex:none;display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;margin:0 0 8px;padding:0 2px;border:0;min-width:0}
+.arrbar h2{margin:0;font-size:15px;white-space:nowrap}
+.arrtx,.arrtools{display:flex;align-items:center;gap:4px;min-width:0}
+.arrtools{margin-left:auto}
+.arrb{width:30px;padding:0;justify-content:center;display:inline-flex;align-items:center}
+.arrb>svg{top:0}
+:root:not(#a):not(#b):not(#c) #arrArea :is(.arrb,.arrback){
+  height:30px;border-color:transparent!important;background:transparent!important;border-radius:6px;color:var(--st1);box-shadow:none;
+}
+:root:not(#a):not(#b):not(#c) #arrArea .arrb:is(:hover,:focus-visible):not(:disabled,[aria-disabled="true"],.on,[aria-pressed="true"]){
+  background:linear-gradient(var(--ch-hov),var(--ch-hov)) padding-box,var(--grad) border-box!important;color:var(--text);
+}
+/* On (loop, follow, sounds shown): a solid accent fill with dark words, like the top bar's picked keys. */
+:root:not(#a):not(#b):not(#c) #arrArea .arrb:is(.on,[aria-pressed="true"]){background:var(--ac) border-box!important;color:var(--crust)}
+:root:not(#a):not(#b):not(#c) #arrArea .arrb:is(.on,[aria-pressed="true"]):is(:hover,:focus-visible){
+  background:linear-gradient(var(--ac),var(--ac)) padding-box,var(--grad) border-box!important;color:var(--crust);
+}
+/* Play fills green while running, like the top bar's play key. */
+:root:not(#a):not(#b):not(#c) #arrArea #arrPlay:is(.on,[aria-pressed="true"]){background:var(--green) border-box!important;color:var(--crust)}
+:root:not(#a):not(#b):not(#c) #arrArea #arrPlay:is(.on,[aria-pressed="true"]):is(:hover,:focus-visible){
+  background:linear-gradient(var(--green),var(--green)) padding-box,var(--grad) border-box!important;
+}
+/* Back to Arrangement: a soft peach chip, it only shows while Session clips play over the Arrangement. */
+:root:not(#a):not(#b):not(#c) #arrArea .arrback{
+  padding:0 10px;font-size:12px;font-weight:600;color:var(--peach);
+  background:color-mix(in srgb,var(--peach) 16%,var(--mantle)) padding-box!important;
+}
+:root:not(#a):not(#b):not(#c) #arrArea .arrback:is(:hover,:focus-visible){
+  background:linear-gradient(color-mix(in srgb,var(--peach) 16%,var(--mantle)),color-mix(in srgb,var(--peach) 16%,var(--mantle))) padding-box,var(--grad) border-box!important;
+}
+.arrback.hot{animation:arrpulse 1.6s var(--ease) infinite}
+@keyframes arrpulse{50%{box-shadow:0 0 0 3px color-mix(in srgb,var(--peach) 30%,transparent)}}
+/* Position readout: a flat dark well, like the tempo box. */
+.arrpos{min-width:72px;height:30px;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;padding:0 10px;margin:0 2px;
+  border:0;border-radius:6px;background:var(--ch-well,var(--crust));color:var(--text);font-variant-numeric:tabular-nums;font-size:12.5px;font-weight:600}
+.arrsnapl{display:flex;align-items:center;gap:6px;margin-right:4px;font-size:12px;color:var(--st0)}
+:root:not(#a):not(#b):not(#c) #arrArea .arrsnapl select{
+  height:30px;width:auto;padding:0 6px 0 8px;font-size:12px;border-radius:6px;color:var(--text);
+  border-color:transparent!important;background:var(--ch-well,var(--crust)) padding-box!important;
+}
+:root:not(#a):not(#b):not(#c) #arrArea .arrsnapl select:is(:hover,:focus){
+  background:linear-gradient(var(--ch-well,var(--crust)),var(--ch-well,var(--crust))) padding-box,var(--grad) border-box!important;
+}
+
+/* ---- the one flat surface: track heads | timeline | sounds */
+.arrbody{flex:1;min-height:0;min-width:0;display:grid;grid-template-columns:176px minmax(0,1fr) auto;border:0;border-radius:6px;overflow:hidden;background:var(--mantle)}
+.arrheads{overflow:hidden;border-right:1px solid var(--ch-sep,var(--edge-soft));background:var(--mantle);position:relative}
+.arrcorner{position:sticky;top:0;z-index:3;height:40px;box-sizing:border-box;display:flex;align-items:flex-end;padding:0 12px 6px;border-bottom:1px solid var(--ch-sep,var(--edge-soft));background:var(--mantle)}
+.arrcorner small{color:var(--o1);font-size:11px;letter-spacing:.4px;text-transform:uppercase}
+.arrth{position:relative;height:58px;box-sizing:border-box;display:flex;flex-direction:column;justify-content:center;gap:4px;padding:0 8px 0 14px;border-bottom:1px solid var(--ch-sep,var(--edge-soft));transition:background var(--t) var(--ease)}
+.arrth:hover{background:var(--ch-hov,var(--s0))}
+.arrth .arrsw{position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--tc)}
+.arrth.muted .arrtn{color:var(--o1)}
+.arrtn{font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.arrthb{display:flex;gap:3px}
+/* On, Solo, Arm: flat cells like the Session strips, filled in their colour while on. */
+#arrArea .arrtg{--mf:var(--s0);height:20px;min-width:24px;padding:0 6px;box-sizing:border-box;border:var(--edge-width) solid transparent;border-radius:4px;
+  background:linear-gradient(var(--mf),var(--mf)) border-box;font-size:11px;font-weight:600;line-height:1;color:var(--st1);
+  transition:background var(--t) var(--ease),color var(--t) var(--ease)}
+#arrArea .arrtg:is(:hover,:focus-visible){outline:none;background:linear-gradient(var(--mf),var(--mf)) padding-box,var(--grad) border-box;color:var(--text)}
+#arrArea .arrtg.on{--mf:var(--yellow);color:var(--crust)}
+#arrArea .arrtg.s.on{--mf:var(--blue);color:var(--crust)}
+#arrArea .arrtg.a.on{--mf:var(--red);color:var(--crust)}
+#arrArea .arrtg.on:is(:hover,:focus-visible){color:var(--crust)}
+.arrth.auto{height:46px;padding-left:14px;gap:0;background:color-mix(in srgb,var(--crust) 30%,var(--mantle))}
+.arrth.auto span{font-size:11.5px;color:var(--st1)}
+.arrth.auto small{font-size:10px;color:var(--o1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+.arrscroll{position:relative;overflow:auto;outline:none;min-width:0;background:color-mix(in srgb,var(--crust) 45%,var(--mantle))}
+.arrscroll:focus-visible{box-shadow:inset 0 0 0 1px var(--ac)}
+.arrcanvas{position:relative;min-height:100%}
+.arrruler{position:sticky;top:0;z-index:4;height:40px;box-sizing:border-box;background:var(--mantle);border-bottom:1px solid var(--ch-sep,var(--edge-soft))}
+.arrloopst{position:absolute;left:0;right:0;top:0;height:14px;cursor:crosshair}
+.arrbrace{position:absolute;top:3px;height:8px;border-radius:3px;background:color-mix(in srgb,var(--o0) 45%,transparent);cursor:grab}
+.arrbrace.on{background:linear-gradient(90deg,var(--ac),var(--ac2))}
+.arrbrace i{position:absolute;top:0;bottom:0;width:6px;cursor:ew-resize}
+.arrbrace i.l{left:-2px}.arrbrace i.r{right:-2px}
+.arrticks{position:absolute;left:0;right:0;top:14px;bottom:0;cursor:text}
+.arrticks b{position:absolute;bottom:0;height:22px;padding-left:4px;border-left:1px solid var(--o0);font-size:10.5px;font-weight:500;color:var(--st0);line-height:14px;pointer-events:none}
+.arrticks i{position:absolute;bottom:0;height:6px;border-left:1px solid var(--s1);pointer-events:none}
+.arrlanes{position:relative;--bar:96px;--beat:24px}
+.arrlane,.arrauto{position:relative;box-sizing:border-box;border-bottom:1px solid var(--ch-sep,var(--edge-soft));background-image:repeating-linear-gradient(90deg,color-mix(in srgb,var(--s1) 55%,transparent) 0 1px,transparent 1px var(--bar)),repeating-linear-gradient(90deg,color-mix(in srgb,var(--s0) 55%,transparent) 0 1px,transparent 1px var(--beat))}
+.arrlane{height:58px}
+.arrlane.drop{box-shadow:inset 0 0 0 1px var(--ac);background-color:color-mix(in srgb,var(--ac) 8%,transparent)}
+.arrauto{height:46px;background-color:color-mix(in srgb,var(--crust) 40%,transparent);cursor:crosshair}
+.arrempty{padding:32px;color:var(--st0)}
+.arrclip{position:absolute;top:3px;bottom:3px;display:flex;flex-direction:column;overflow:hidden;border-radius:4px;border:1px solid color-mix(in srgb,var(--cc) 70%,var(--crust));background:color-mix(in srgb,var(--cc) 22%,var(--base));cursor:grab;touch-action:none}
+.arrclip .arrcn{flex:none;height:16px;padding:0 6px;font-size:10.5px;font-weight:600;line-height:16px;color:var(--crust);background:var(--cc);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.arrclip .arrwave{display:block;opacity:.9;pointer-events:none}
+.arrclip.sel{border-color:var(--text);box-shadow:0 0 0 1px var(--text)}
+.arrclip.sel .arrcn{background:var(--text)}
+.arrclip.off{opacity:.45;filter:saturate(.2)}
+.arredge{position:absolute;top:0;bottom:0;width:7px;cursor:ew-resize;z-index:1}
+.arredge.l{left:0}.arredge.r{right:0}
+.arrclip:hover .arredge.r{box-shadow:inset -2px 0 0 color-mix(in srgb,var(--text) 60%,transparent)}
+.arrclip:hover .arredge.l{box-shadow:inset 2px 0 0 color-mix(in srgb,var(--text) 60%,transparent)}
+.arrghost{position:absolute;top:3px;bottom:3px;width:120px;padding:4px 8px;border:1px dashed var(--cc);border-radius:4px;background:color-mix(in srgb,var(--cc) 18%,transparent);font-size:11px;color:var(--text);pointer-events:none;white-space:nowrap;overflow:hidden}
+.arrasvg{position:absolute;left:0;top:0;pointer-events:none;overflow:visible}
+.arrasvg polyline{fill:none;stroke:var(--red);stroke-width:1.6}
+.arrasvg line.none{stroke:color-mix(in srgb,var(--red) 40%,transparent);stroke-width:1;stroke-dasharray:3 4}
+.apt{position:absolute;width:9px;height:9px;margin:-4.5px 0 0 -4.5px;border-radius:50%;background:var(--base);border:2px solid var(--red);cursor:move}
+.apt:hover{background:var(--red)}
+.arrhead,.arrmark{position:absolute;top:0;bottom:0;left:0;width:0;z-index:5;pointer-events:none;will-change:transform}
+.arrhead{border-left:1.5px solid var(--text)}
+.arrhead::before{content:"";position:absolute;top:28px;left:-6px;border:6px solid transparent;border-top-color:var(--text)}
+.arrmark{border-left:1px dashed color-mix(in srgb,var(--o2) 60%,transparent)}
+
+/* ---- Sounds: part of the same surface, one hairline on its left, flat rows like the Browser list */
+.arrside{width:200px;box-sizing:border-box;display:flex;flex-direction:column;min-height:0;border-left:1px solid var(--ch-sep,var(--edge-soft));background:transparent;padding:0 6px 8px}
+:root:not(#a):not(#b):not(#c) .arrside>.bar{height:40px;box-sizing:border-box;align-items:flex-end;margin:0 -6px 6px;padding:0 12px 6px;border-bottom:1px solid var(--ch-sep,var(--edge-soft))}
+.arrside h3{margin:0;font-size:11px;font-weight:600;letter-spacing:.4px;text-transform:uppercase;color:var(--o1)}
+.arrhint{margin:2px 6px 8px;font-size:11.5px;line-height:1.45;color:var(--st0)}
+.arrsounds{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:1px}
+.arrsnd{display:grid;grid-template-columns:4px minmax(0,1fr);column-gap:8px;padding:4px 6px;border:var(--edge-width) solid transparent;border-radius:5px;background:transparent padding-box;cursor:grab;touch-action:none;transition:background var(--t) var(--ease)}
+.arrsnd:hover{background:var(--ch-hov,var(--s0)) padding-box}
+.arrsnd:focus-visible{outline:none;background:linear-gradient(var(--ch-hov,var(--s0)),var(--ch-hov,var(--s0))) padding-box,var(--grad) border-box}
+.arrsnd i{grid-row:span 2;border-radius:2px;background:var(--cc)}
+.arrsnd span{font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.arrsnd small{font-size:10.5px;color:var(--o1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+body.arrgrab,body.arrgrab *{cursor:grabbing!important}
+body.arrtrim,body.arrtrim *{cursor:ew-resize!important}
+
+/* ---- narrow windows: no sideways scroll down to 864px. The tool row wraps instead of pushing out,
+   the Snap word gives way to its box, and the sounds column (and its toggle) step aside. */
+@media (max-width:1100px){.arrbar{column-gap:8px}.arrbar h2{font-size:13px}}
+@media (max-width:960px){
+  .arrsnapl{gap:0;font-size:0}
+  :root:not(#a):not(#b):not(#c) #arrArea .arrsnapl select{font-size:12px}
+}
+@media (max-width:900px){
+  .arrside{display:none}
+  :root:not(#a):not(#b):not(#c) #arrArea #arrSounds{display:none}
+  .arrbody{grid-template-columns:140px minmax(0,1fr)}
+}

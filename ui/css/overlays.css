@@ -1,0 +1,255 @@
+/* overlays: Ableton 12 style pass, 18 Dec. Loaded last, after chrome.css and mixer.css.
+   Every floating surface (menus, pick lists, the Apps and Health pop-ups, Preferences, dialogs, tips) is solid
+   Mocha with a 1px edge and a soft drop shadow: nothing behind it shows through, in the page or in the pop-up
+   window. Inside them, and in the MIDI tab, boxes give way to flat sections split by hairlines, the same grammar
+   as the Plug-ins tab in chrome.css. base.css paints control edges with !important rules worth two ids, so rules
+   that fight those start with three :not(#id) steps on :root, like chrome.css. */
+:root{
+  --ov-bg:var(--pop);                                   /* #181825 in dark themes, the theme base in light ones */
+  --ov-sep:var(--ch-sep,color-mix(in srgb,var(--s1) 60%,transparent));
+  --ov-hov:var(--ch-hov,color-mix(in srgb,var(--s0) 60%,var(--mantle)));
+  --ov-well:var(--ch-well,var(--crust));
+  --ov-sect:color-mix(in srgb,var(--s0) 24%,var(--ov-bg));
+  --ov-r:10px;
+  --ov-shadow:0 14px 32px color-mix(in srgb,var(--crust) 55%,transparent),0 2px 6px color-mix(in srgb,var(--crust) 35%,transparent);
+}
+:root[data-radius="sharp"]{--ov-r:6px}
+
+/* ---------------------------------------------------------------- 1. Every floating surface: solid, 1px edge */
+/* One-pixel edges for everything drawn inside a surface too, hover rings included. */
+:is(.glass,.pop,.menu,.dopt,.dlg,#tip,#popEdge,#bubEdge){--edge-width:1px}
+:root:not(#a):not(#b):not(#c) :is(.glass,.pop,.menu,.dopt,.dlg){
+  border:1px solid var(--edge);border-radius:var(--ov-r);
+  background:var(--ov-bg) padding-box;
+  -webkit-backdrop-filter:none;backdrop-filter:none;
+  box-shadow:var(--ov-shadow);
+}
+/* The blue to mauve edge on hover stays, one pixel wide. */
+:root:not(#a):not(#b):not(#c):not(.popup):not(.bubble) :is(.glass,.pop,.menu,.dopt,.dlg):hover{
+  border-color:transparent;
+  background:linear-gradient(var(--ov-bg),var(--ov-bg)) padding-box,var(--grad) border-box;
+}
+/* The pop-up window: base.css clears the page so Windows acrylic shows through. Paint it solid instead;
+   Windows rounds the window itself, and #popEdge draws its edge. */
+html.popup:not(#a):not(#b),html.popup:not(#a):not(#b) body{background:var(--ov-bg)!important}
+html.popup:not(#a):not(#b) .npv{background:var(--ov-bg)!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
+html.popup:not(#a):not(#b) #prefs{background:var(--ov-bg)}
+html.popup #popEdge,html.bubble #bubEdge{border-width:1px}
+/* Tips and messages in their own bubble window: solid too. */
+html.bubble:not(#a):not(#b),html.bubble:not(#a):not(#b) body{background:var(--ov-bg)!important}
+
+/* Dialogs: the sticky button row keeps the same solid fill. */
+:root:not(#a):not(#b):not(#c) .dlg>.acts{background:var(--ov-bg);border-top:1px solid var(--ov-sep);border-radius:0 0 calc(var(--ov-r) - 1px) calc(var(--ov-r) - 1px)}
+:root:not(#a):not(#b):not(#c) .dlg .welcome li{border-radius:6px;background:var(--ov-sect) padding-box}
+
+/* Close and other icon keys on a surface: flat, like the top bar. */
+:root:not(#a):not(#b):not(#c) :is(.pop,.dlg,.menu) .icob{
+  width:28px;height:28px;border-color:transparent!important;background:transparent!important;border-radius:6px;color:var(--st1);
+}
+:root:not(#a):not(#b):not(#c) :is(.pop,.dlg,.menu) .icob:is(:hover,:focus-visible):not(:disabled){
+  background:linear-gradient(var(--ov-hov),var(--ov-hov)) padding-box,var(--grad) border-box!important;color:var(--text);
+}
+
+/* ---------------------------------------------------------------- 2. Menus and context menus */
+:root:not(#a):not(#b):not(#c) .menu{padding:4px}
+:root:not(#a):not(#b):not(#c) .menu button{border-radius:6px}
+:root:not(#a):not(#b):not(#c) .menu .sep{height:1px;margin:3px 6px}
+:root:not(#a):not(#b):not(#c) .menu .g{font-size:11px;letter-spacing:.6px}
+
+/* ---------------------------------------------------------------- 3. Tooltips */
+:root:not(#a):not(#b):not(#c) #tip{
+  padding:5px 9px;border:1px solid var(--edge);border-radius:6px;
+  background:var(--ov-bg) padding-box;-webkit-backdrop-filter:none;backdrop-filter:none;
+  box-shadow:0 6px 16px color-mix(in srgb,var(--crust) 45%,transparent);
+}
+html.bubble .tipb{padding:5px 9px}
+
+/* ---------------------------------------------------------------- 4. Apps pop-up: flat sections, flat volume rows */
+:root:not(#a):not(#b):not(#c) #appsPop{gap:8px;padding:10px}
+:root:not(#a):not(#b):not(#c) #appsPop .phd h2{font-size:11px;letter-spacing:.8px;color:var(--o2)}
+:root:not(#a):not(#b):not(#c) #appsPop>.bhint{margin:0 4px;font-size:12px;color:var(--st0)}
+:root:not(#a):not(#b):not(#c) #appsPop .pbody{margin:0 -10px -10px;padding:0 6px 6px 10px;border-top:1px solid var(--ov-sep)}
+:root:not(#a):not(#b):not(#c) #mxList{gap:0}
+/* Each output is one section: no box, a hairline between them. */
+:root:not(#a):not(#b):not(#c) #mxList>.card{
+  border:0;border-radius:0;background:transparent;padding:4px 0;
+}
+:root:not(#a):not(#b):not(#c) #mxList>.card+.card{border-top:1px solid var(--ov-sep)}
+:root:not(#a):not(#b):not(#c) #mxList>.card:hover::after{content:none}
+:root:not(#a):not(#b):not(#c) #mxList>.card>.sep{margin:2px 8px;background:var(--ov-sep)}
+/* Volume rows: compact, a soft fill on hover, no outlines. */
+:root:not(#a):not(#b):not(#c) #appsPop .mx{
+  min-height:40px;padding:4px 8px;gap:4px 12px;border-radius:6px;
+  grid-template-columns:28px minmax(0,1fr) minmax(120px,1.5fr) 46px 28px;
+  transition:background var(--t) var(--ease);
+}
+:root:not(#a):not(#b):not(#c) #appsPop .mx.master{padding:6px 8px}
+:root:not(#a):not(#b):not(#c) #appsPop .mx.master .nm b{font-size:13px}
+:root:not(#a):not(#b):not(#c) #appsPop .mx:hover{background:var(--ov-hov)}
+:root:not(#a):not(#b):not(#c) #appsPop .mx .nm b{font-size:12.5px}
+:root:not(#a):not(#b):not(#c) #appsPop .mx .nm small{font-size:11.5px;color:var(--o1)}
+:root:not(#a):not(#b):not(#c) #appsPop .mx .av{width:28px;height:28px;border-radius:6px;font-size:11px}
+:root:not(#a):not(#b):not(#c) #appsPop .mx .vl{font-size:12px;color:var(--st1);font-variant-numeric:tabular-nums}
+:root:not(#a):not(#b):not(#c) #appsPop .mx .fd{gap:3px}
+:root:not(#a):not(#b):not(#c) #appsPop .mx .meter{height:3px;background:var(--ov-well)}
+:root:not(#a):not(#b):not(#c) #appsPop .apps:empty::before{padding:8px 8px 10px 48px;font-size:12px}
+@container (max-width:540px){
+  :root:not(#a):not(#b):not(#c) #appsPop .mx{grid-template-columns:28px minmax(0,1fr) 46px 28px}
+}
+
+/* The Health and Log pop-up gets the same flat lists. */
+:root:not(#a):not(#b):not(#c) #statPop :is(#hlList,#lgList){border:0;border-radius:6px;background:var(--ov-well)}
+:root:not(#a):not(#b):not(#c) #statPop :is(#hlList,#lgList):hover::after{content:none}
+:root:not(#a):not(#b):not(#c) #statPop .tile{border:0;border-radius:6px;background:var(--ov-sect)}
+:root:not(#a):not(#b):not(#c) #statPop .tile:hover::after{content:none}
+
+/* ---------------------------------------------------------------- 5. Preferences: solid dialog, flat groups */
+:root:not(#a):not(#b):not(#c) .dlg.prefs{background:var(--ov-bg) padding-box}
+:root:not(#a):not(#b):not(#c):not(.popup) .dlg.prefs:hover{background:linear-gradient(var(--ov-bg),var(--ov-bg)) padding-box,var(--grad) border-box}
+:root:not(#a):not(#b):not(#c) .prefs .ph{padding:12px 12px 8px 18px}
+:root:not(#a):not(#b):not(#c) .prefs .ph h3{font-size:15px}
+:root:not(#a):not(#b):not(#c) .prefs .ptabs{margin:0 18px 10px}
+:root:not(#a):not(#b):not(#c) .prefs .pb{padding:4px 18px 18px;border-top:1px solid var(--ov-sep);border-radius:0 0 calc(var(--ov-r) - 1px) calc(var(--ov-r) - 1px)}
+:root:not(#a):not(#b):not(#c) .prefs .ppane>h2{margin:20px 2px 6px;font-size:11px;letter-spacing:.8px;color:var(--o2)}
+:root:not(#a):not(#b):not(#c) .prefs .ppane>h2:first-child{margin-top:12px}
+/* One flat surface per group with a steady 1px edge (it stays put on hover: the controls inside light
+   up instead). Rows split by hairlines that end inside the edge. */
+:root:not(#a):not(#b):not(#c) .prefs .card,
+:root:not(#a):not(#b):not(#c) .prefs .card:hover{border:1px solid var(--edge);border-radius:8px;background:var(--ov-sect) padding-box}
+:root:not(#a):not(#b):not(#c) .prefs .card:hover::after{content:none}
+:root:not(#a):not(#b):not(#c) .prefs .card>.row+.row{border-top:1px solid var(--ov-sep)}
+:root:not(#a):not(#b):not(#c) .prefs .card>.sep{margin:0;background:var(--ov-sep)}
+:root:not(#a):not(#b):not(#c) .prefs .card>.sep+.row{border-top:0}
+:root:not(#a):not(#b):not(#c) .prefs .row{min-height:44px;padding:8px 14px}
+:root:not(#a):not(#b):not(#c) .prefs .row.block{min-height:0;padding:10px 14px 4px}
+:root:not(#a):not(#b):not(#c) .prefs .row .lbl b{font-size:13px}
+:root:not(#a):not(#b):not(#c) .prefs .row .lbl small{font-size:11.5px;color:var(--o1)}
+/* The row under a theme grid needs its hairline back. */
+:root:not(#a):not(#b):not(#c) .prefs .card>.themes+.row{border-top:1px solid var(--ov-sep)}
+:root:not(#a):not(#b):not(#c) .prefs .path code{border-radius:6px;background:var(--ov-well)}
+:root:not(#a):not(#b):not(#c) .prefs .path code:hover::after{content:none}
+:root:not(#a):not(#b):not(#c) .prefs .kofi{margin:4px 14px 14px;border-radius:8px}
+
+/* Theme cards: crisp and flat, the same 1px edge as the groups, the blue to mauve edge on hover and picked. */
+:root:not(#a):not(#b):not(#c) .prefs .themes{grid-template-columns:repeat(auto-fill,minmax(136px,1fr));gap:8px;padding:6px 14px 14px}
+:root:not(#a):not(#b):not(#c) .prefs .th{
+  gap:6px;padding:6px;border:1px solid var(--edge)!important;border-radius:8px;background:var(--ov-bg) padding-box!important;
+}
+:root:not(#a):not(#b):not(#c) .prefs .th:is(:hover,:focus-visible,.sel){
+  border-color:transparent!important;background:linear-gradient(var(--ov-bg),var(--ov-bg)) padding-box,var(--grad) border-box!important;
+}
+:root:not(#a):not(#b):not(#c) .prefs .th .pv{height:46px;border:1px solid var(--ov-sep);border-radius:5px;background-clip:padding-box}
+/* Code boxes (file paths) get the same 1px edge as the groups. */
+:root:not(#a):not(#b):not(#c) .prefs .path code{border:1px solid var(--edge)}
+:root:not(#a):not(#b):not(#c) .prefs .th .nm{padding:0 2px;font-size:12px}
+
+/* Down to a 640px window: rows stack, nothing is cut off. */
+@media (max-width:760px){
+  :root:not(#a):not(#b):not(#c) .prefs .ph{padding:10px 10px 6px 14px}
+  :root:not(#a):not(#b):not(#c) .prefs .ptabs{margin:0 14px 8px;max-width:calc(100% - 28px)}
+  :root:not(#a):not(#b):not(#c) .prefs .pb{padding:4px 12px 14px}
+  :root:not(#a):not(#b):not(#c) .prefs .row.wide{grid-template-columns:minmax(0,1fr)}
+  :root:not(#a):not(#b):not(#c) .prefs .row.wide .ctl{justify-self:stretch;flex-wrap:wrap}
+  :root:not(#a):not(#b):not(#c) .prefs .row.wide .seg{width:100%;flex-wrap:wrap}
+  :root:not(#a):not(#b):not(#c) .prefs .row.wide .seg button{flex:1 1 auto;padding:0 8px}
+  :root:not(#a):not(#b):not(#c) .prefs .row.wide .ctl input[type=range]{flex:1}
+  :root:not(#a):not(#b):not(#c) .prefs .themes{grid-template-columns:repeat(auto-fill,minmax(120px,1fr))}
+  :root:not(#a):not(#b):not(#c) .prefs .ctl.col{align-items:stretch}
+}
+@media (max-width:640px){
+  :root:not(#a):not(#b):not(#c) #prefs.scrim{padding:8px}
+  :root:not(#a):not(#b):not(#c) .dlg.prefs{height:calc(100vh - 16px)}
+}
+
+/* ---------------------------------------------------------------- 6. MIDI tab: the Plug-ins tab's flat list */
+:root:not(#a):not(#b):not(#c) #b-midi:not([hidden]){display:flex;flex-direction:column;gap:6px}
+:root:not(#a):not(#b):not(#c) #b-midi>.bhint{margin:0}
+:root:not(#a):not(#b):not(#c) #b-midi>.bacts{margin:0}
+/* Flat keys: no edge at rest, a soft fill and the blue to mauve edge on hover. */
+:root:not(#a):not(#b):not(#c) #b-midi .btn{
+  height:24px;padding:0 8px;gap:6px;border-color:transparent!important;background:transparent!important;border-radius:6px;
+  font-size:12px;color:var(--st1);
+}
+:root:not(#a):not(#b):not(#c) #b-midi .btn:is(:hover,:focus-visible):not(:disabled){
+  background:linear-gradient(var(--ov-hov),var(--ov-hov)) padding-box,var(--grad) border-box!important;color:var(--text);
+}
+:root:not(#a):not(#b):not(#c) #b-midi>.bacts .btn.pri{height:28px;margin-left:-8px;color:var(--ac);font-weight:600}
+:root:not(#a):not(#b):not(#c) #b-midi>.bacts .btn.pri svg{width:14px;height:14px}
+
+/* Status: three flat sections split by hairlines, no cards. */
+:root:not(#a):not(#b):not(#c) #btTop{display:grid;grid-template-columns:minmax(0,1fr);gap:0;margin:0}
+:root:not(#a):not(#b):not(#c) #btTop>.card{
+  display:grid;gap:3px;padding:8px 0;border:0;border-top:1px solid var(--ov-sep);border-radius:0;background:transparent;
+}
+:root:not(#a):not(#b):not(#c) #btTop>.card:hover::after{content:none}
+:root:not(#a):not(#b):not(#c) #btTop>.card>.lbl{font-size:11px;letter-spacing:.6px;text-transform:uppercase;color:var(--o1)}
+:root:not(#a):not(#b):not(#c) #btTop>.card>b{font-size:13px;font-weight:600}
+:root:not(#a):not(#b):not(#c) #btTop>.card>small{font-size:11.5px}
+:root:not(#a):not(#b):not(#c) #btTop>.card>.btn{justify-self:start;margin:2px 0 0 -8px}
+/* Port pickers: compact dark wells, like the search box. */
+:root:not(#a):not(#b):not(#c) #btTop .sel-b{
+  height:28px;margin-top:4px;padding:0 8px;border-color:transparent!important;border-radius:6px;
+  background:var(--ov-well) padding-box!important;font-size:12px;
+}
+:root:not(#a):not(#b):not(#c) #btTop .sel-b:is(:hover,:focus-visible,[aria-expanded="true"]){
+  background:linear-gradient(var(--ov-well),var(--ov-well)) padding-box,var(--grad) border-box!important;
+}
+:root:not(#a):not(#b):not(#c) #btTop .sel-b svg{width:13px;height:13px;opacity:.7}
+
+/* Search row: a hairline above, a flat dark well. */
+:root:not(#a):not(#b):not(#c) #b-midi .btbar{gap:8px;margin:0;padding-top:8px;border-top:1px solid var(--ov-sep);flex-wrap:nowrap}
+:root:not(#a):not(#b):not(#c) #b-midi .btbar .in{
+  flex:1 1 auto;height:30px;border-color:transparent!important;border-radius:6px;background:var(--ov-well) padding-box!important;font-size:12px;
+}
+:root:not(#a):not(#b):not(#c) #b-midi .btbar .in:is(:hover,:focus){
+  background:linear-gradient(var(--ov-well),var(--ov-well)) padding-box,var(--grad) border-box!important;
+}
+:root:not(#a):not(#b):not(#c) #b-midi #btCount{flex:none;font-size:12px;color:var(--o1);font-variant-numeric:tabular-nums}
+
+/* The key list: no box around it, compact rows like plug-in rows. */
+:root:not(#a):not(#b):not(#c) #btList{border:0;border-radius:0;background:transparent;overflow:visible}
+:root:not(#a):not(#b):not(#c) #btList:hover::after{content:none}
+:root:not(#a):not(#b):not(#c) #btList .bt{
+  grid-template-columns:8px minmax(0,1fr) auto;align-items:center;gap:1px 8px;
+  min-height:0;padding:4px 4px 4px 8px;border:0;border-radius:5px;background:transparent;
+}
+:root:not(#a):not(#b):not(#c) #btList .bt+.bt{margin-top:1px}
+:root:not(#a):not(#b):not(#c) #btList .bt:is(:hover,:focus-within){background:var(--ov-hov)}
+:root:not(#a):not(#b):not(#c) #btList .bt:hover::after{content:none}
+/* A key pressed on the controller flashes its row in the accent. */
+:root:not(#a):not(#b):not(#c) #btList .bt.flash{background:color-mix(in srgb,var(--ac) 22%,var(--mantle))}
+:root:not(#a):not(#b):not(#c) #btList .bt.flash::after{content:none}
+:root:not(#a):not(#b):not(#c) #btList .bt>.bdot{grid-column:1;grid-row:1;align-self:center;width:8px;height:8px;margin:0}
+:root:not(#a):not(#b):not(#c) #btList .bt>.bdot.lit{box-shadow:0 0 0 2px color-mix(in srgb,var(--yellow) 25%,transparent)}
+:root:not(#a):not(#b):not(#c) #btList .bt>.bdot.none{border-width:1px}
+:root:not(#a):not(#b):not(#c) #btList .bt>div:not(.bacts){grid-column:2;grid-row:1;display:flex;align-items:baseline;gap:8px;min-width:0}
+:root:not(#a):not(#b):not(#c) #btList .bt b{flex:0 1 auto;min-width:0;font-size:12.5px;font-weight:600}
+/* The key number: plain small text, not a pill. */
+:root:not(#a):not(#b):not(#c) #btList .bt small,
+:root:not(#a):not(#b):not(#c) #btList .bt small:hover{
+  flex:0 0 auto;display:inline;margin:0;padding:0;border:0;border-radius:0;background:none;
+  font-size:11px;color:var(--o1);font-variant-numeric:tabular-nums;
+}
+:root:not(#a):not(#b):not(#c) #btList .bt>.does{grid-column:2/4;grid-row:2;font-size:11.5px;color:var(--st0);white-space:nowrap}
+:root:not(#a):not(#b):not(#c) #btList .bt>.does.warn{color:var(--yellow)}
+:root:not(#a):not(#b):not(#c) #btList .bt>.bacts{grid-column:3;grid-row:1;justify-content:flex-end;gap:2px;margin:0;opacity:.6;transition:opacity var(--t) var(--ease)}
+:root:not(#a):not(#b):not(#c) #btList .bt:is(:hover,:focus-within)>.bacts{opacity:1}
+:root:not(#a):not(#b):not(#c) #btList .bt .bacts .btn{height:22px;padding:0 6px;font-size:11.5px}
+:root:not(#a):not(#b):not(#c) #btList .bt .bacts .btn.sq{width:22px;padding:0}
+:root:not(#a):not(#b):not(#c) #btList .bt .bacts .btn.sq svg{width:13px;height:13px}
+:root:not(#a):not(#b):not(#c) #btList .bt .bacts .btn.del:is(:hover,:focus-visible){color:var(--red)}
+:root:not(#a):not(#b):not(#c) #btList .empty{padding:24px 12px}
+
+/* ---------------------------------------------------------------- 7. Keyboard Shortcuts: rebinding */
+/* Flat rows: the chips stay, a small Change key joins them, and a rebound row
+   gains Reset. The row waiting for a chord wears the accent edge, so it is
+   plain that the next keypress goes to it and not to the old command. */
+.dlg.keysdlg{width:min(720px,100%)}
+.dlg .keyl .kr{flex-wrap:wrap;gap:6px 12px;padding:2px 4px;border-radius:6px}
+.dlg .keyl .kr>span:first-child{flex:1 1 160px}
+.dlg .keyl .kr .kact{flex:none;height:24px;padding:0 8px;font-size:11.5px}
+.dlg .keyl .kr.cap{background:var(--ov-hov);box-shadow:inset 0 0 0 1px var(--ac)}
+.dlg .keyl .kr.cap .ks{flex:1 1 auto;justify-content:flex-end}
+.dlg .keyl .kcap{font-size:12px;color:var(--ac);text-align:right}
+.dlg .keyl .kcap.bad{color:var(--yellow)}
+.dlg .keyl .kr.over .ks kbd{border-color:color-mix(in srgb,var(--ac) 45%,var(--edge))}

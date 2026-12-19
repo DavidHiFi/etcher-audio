@@ -1,0 +1,77 @@
+[package]
+name = "etcher"
+version = "0.3.1"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "Etcher Audio Router: send any app or mic to any speaker with built-in effects, a volume mixer and presets, for Windows."
+default-run = "etcher-cli"
+
+[lib]
+name = "etcher"
+path = "src/lib.rs"
+
+[[bin]]
+name = "etcher-cli"
+path = "src/main.rs"
+
+[[bin]]
+name = "Etcher"
+path = "src/bin/app.rs"
+
+# The small admin helper that shows, hides and renames Etcher's virtual devices.
+[[bin]]
+name = "etcher-devices"
+path = "src/bin/etcher-devices.rs"
+
+[dependencies]
+ureq = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+midir = "0.10"
+windows = { version = "0.58", features = [
+  "implement",
+  "Win32_Devices_FunctionDiscovery",
+  "Win32_Foundation",
+  "Win32_Graphics_Dwm",
+  "Win32_Graphics_Gdi",
+  "Win32_Media_Audio",
+  "Win32_Media_Audio_Endpoints",
+  "Win32_Security",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Com",
+  "Win32_System_Diagnostics_ToolHelp",
+  "Win32_System_IO",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Ole",
+  "Win32_System_Registry",
+  "Win32_System_SystemInformation",
+  "Win32_System_Threading",
+  "Win32_UI_Controls",
+  "Win32_UI_Shell",
+  "Win32_UI_Shell_Common",
+  "Win32_UI_Shell_PropertiesSystem",
+  "Win32_UI_WindowsAndMessaging",
+] }
+windows-core = "0.58"
+wry = "0.57.2"
+# The same copy wry uses: notices a crashed page so it can be loaded again.
+webview2-com = "0.39.1"
+tao = "0.37.2"
+tray-icon = "0.26.1"
+# VST3 plugin hosting (src/vst3).
+vst3 = "0.3"
+base64 = "0.22"
+flate2 = "1"
+roxmltree = "0.20"
+# Clips: decode MP3, FLAC, OGG, M4A and AIFF sound files (src/clips.rs).
+symphonia = { version = "0.5", features = ["mp3", "aac", "isomp4", "aiff"] }
+
+[build-dependencies]
+# Puts etcher.ico into the exe file itself, so shortcuts show it.
+embed-resource = "2"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+strip = true
