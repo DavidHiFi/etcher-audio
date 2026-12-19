@@ -6,6 +6,10 @@
 
 **A Windows mixer for apps, microphones and plug-ins.**
 
+<p><strong>Do not install the 20 December 2026 nightly or its Stream Deck plug-in.</strong><br>
+Several antivirus scanners flagged the downloads. The cause is still unknown.<br>
+<a href="https://github.com/DavidHiFi/etcher-audio/releases/tag/nightly-2026-12-20-1">Read the scan results</a> · <a href="https://github.com/DavidHiFi/etcher-audio/tree/nightly-2026-12-20-1">Review the source</a></p>
+
 <h6>
   <a href="#install">Install</a>
   ·
@@ -33,7 +37,7 @@
 
 <p>Send music to your headphones, put your mic through effects and give your stream a separate mix.</p>
 
-<a href="https://github.com/DavidHiFi/etcher-audio/releases"><img src="https://img.shields.io/badge/download-windows%20nightly-a6e3a1?style=for-the-badge&colorA=313244&logo=github&logoColor=cdd6f4" alt="Download the Windows nightly" height="40"></a>
+<a href="https://github.com/DavidHiFi/etcher-audio/releases/latest"><img src="https://img.shields.io/badge/windows-nightly%20report-a6e3a1?style=for-the-badge&colorA=313244&logo=github&logoColor=cdd6f4" alt="Windows nightly report" height="40"></a>
 <a href="https://discord.gg/PETWgTfS9x"><img src="https://img.shields.io/badge/join%20the%20discord-Davey%20Jones'%20Locker-b4befe?style=for-the-badge&colorA=313244&logo=discord&logoColor=cdd6f4" alt="Join the Discord server" height="40"></a>
 
 <br><br>
@@ -43,6 +47,8 @@
 </div>
 
 ## Install
+
+Read the scan results before installing. Skip the 20 December 2026 nightly.
 
 1. Download **Etcher-Nightly-Setup-x64.exe** from [Releases](https://github.com/DavidHiFi/etcher-audio/releases).
 2. Quit Etcher if it is running. Run setup on 64-bit Windows 10 or 11 (Intel or AMD).
