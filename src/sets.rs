@@ -151,7 +151,7 @@ impl Host for crate::serve::App {
 
     fn apply(&self, session: Session, chains: Vec<ChainCfg>) -> Result<(), String> {
         if !chains.is_empty() {
-            self.bank().update(|f| {
+            self.bank().replace(|f| {
                 merge_chains(f, chains);
                 Ok(())
             })?;
@@ -490,16 +490,35 @@ pub fn save_as(h: &impl Host, b: Value) -> Out {
     save(h, b)
 }
 
-/// Put a set into the app: back up, then replace the session and its chains.
-/// The MIDI buttons change only when `midi` is asked for and the set has them.
-fn load_into(h: &impl Host, set: SetFile, midi: bool) -> Result<(), Fail> {
+/// Replace the session and its chains, attaching a save target only once the
+/// replacement is complete. MIDI changes only when the caller asks for it.
+fn load_into(h: &impl Host, set: SetFile, mut target: State, midi: bool) -> Result<(), Fail> {
     let d = h.dirs();
     safety_copy(&d)?;
-    let chains: Vec<ChainCfg> = set.chains.into_values().collect();
-    h.apply(set.session, chains).map_err(|e| conflict(format!("Couldn't open that set: {e}")))?;
-    h.settle().map_err(|e| conflict(format!("The set is in place, but the live session couldn't be written: {e}")))?;
-    if let (true, Some(m)) = (midi, set.midi) {
-        h.set_midi(m).map_err(|e| conflict(format!("The set opened, but its MIDI buttons couldn't be loaded: {e}")))?;
+    let previous = load_state(&d);
+    let before = state_hash(&h.session(), &h.fx());
+    // Persist the detachment first. A write failure or restart after any live
+    // change must leave Save without a path. A nonempty hash also keeps it dirty.
+    let detached = State { hash: "unsaved".into(), ..State::default() };
+    save_state(&d, &detached).map_err(|e| conflict(format!("Couldn't protect the current set's save location: {e}")))?;
+
+    let replace = || {
+        h.apply(set.session, set.chains.into_values().collect())
+            .map_err(|e| format!("Couldn't apply the set: {e}"))?;
+        h.settle().map_err(|e| format!("Couldn't write the live session: {e}"))?;
+        if let (true, Some(m)) = (midi, set.midi) {
+            h.set_midi(m).map_err(|e| format!("Couldn't load the set's MIDI buttons: {e}"))?;
+        }
+        target.hash = state_hash(&h.session(), &h.fx());
+        save_state(&d, &target).map_err(|e| format!("Couldn't update the set's save location: {e}"))
+    };
+    if let Err(e) = replace() {
+        // Apply can save the effects before the mixer edit fails. Compare
+        // both before allowing the old file to be overwritten again.
+        if before == state_hash(&h.session(), &h.fx()) && save_state(&d, &previous).is_ok() {
+            return Err(conflict(e));
+        }
+        return Err(conflict(format!("{e}. Use Save As to save the current mix.")));
     }
     Ok(())
 }
@@ -511,10 +530,8 @@ pub fn open(h: &impl Host, b: Value) -> Out {
     let path = PathBuf::from(path);
     let set = read_set(&path)?;
     let name = if set.name.trim().is_empty() { stem(&path) } else { set.name.clone() };
-    load_into(h, set, b.get("midi").and_then(Value::as_bool).unwrap_or(false))?;
-    let d = h.dirs();
-    let st = State { name, path: Some(path.to_string_lossy().into_owned()), hash: state_hash(&h.session(), &h.fx()) };
-    save_state(&d, &st).map_err(conflict)?;
+    let target = State { name, path: Some(path.to_string_lossy().into_owned()), ..State::default() };
+    load_into(h, set, target, b.get("midi").and_then(Value::as_bool).unwrap_or(false))?;
     crate::applog::info("sets", format!("opened set {}", path.display()));
     Ok(view_now(h))
 }
@@ -535,9 +552,8 @@ pub fn revert(h: &impl Host) -> Out {
     }
     let set = read_set(&path)?;
     let name = if st.name.trim().is_empty() { if set.name.trim().is_empty() { stem(&path) } else { set.name.clone() } } else { st.name.clone() };
-    load_into(h, set, false)?;
-    let st = State { name, path: Some(path.to_string_lossy().into_owned()), hash: state_hash(&h.session(), &h.fx()) };
-    save_state(&d, &st).map_err(conflict)?;
+    let target = State { name, path: Some(path.to_string_lossy().into_owned()), ..State::default() };
+    load_into(h, set, target, false)?;
     crate::applog::info("sets", format!("reverted to the saved set {}", path.display()));
     Ok(view_now(h))
 }
@@ -547,16 +563,15 @@ pub fn new_set(h: &impl Host) -> Out {
     let _g = BUSY.lock().unwrap_or_else(|e| e.into_inner());
     let d = h.dirs();
     let from_default = d.default_set().is_file().then(|| read_set(&d.default_set())).and_then(Result::ok);
-    match from_default {
-        Some(set) => load_into(h, set, false)?,
+    let set = match from_default {
+        Some(set) => set,
         None => {
             let cur = h.session();
             let blank = Session { master: Master { to: cur.master.to.clone(), ..Master::default() }, ..Session::default() };
-            load_into(h, SetFile { format: SET_FORMAT.into(), version: VERSION, name: String::new(), saved: String::new(), session: blank, chains: BTreeMap::new(), midi: None }, false)?;
+            SetFile { format: SET_FORMAT.into(), version: VERSION, name: String::new(), saved: String::new(), session: blank, chains: BTreeMap::new(), midi: None }
         }
-    }
-    let st = State { name: String::new(), path: None, hash: state_hash(&h.session(), &h.fx()) };
-    save_state(&d, &st).map_err(conflict)?;
+    };
+    load_into(h, set, State::default(), false)?;
     crate::applog::info("sets", if from_default_exists(&d) { "new set from the default" } else { "new blank set" });
     Ok(view_now(h))
 }
@@ -620,13 +635,21 @@ pub fn error_body(msg: &str) -> Value {
 mod tests {
     use super::*;
     use crate::fx::EffectCfg;
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum LoadFault {
+        Settle,
+        Midi,
+        StateWrite,
+    }
 
     struct T {
         dirs: Dirs,
         session: RefCell<Session>,
         fx: RefCell<FxFile>,
         midi: RefCell<Option<Value>>,
+        load_fault: Cell<Option<LoadFault>>,
     }
 
     impl Host for T {
@@ -640,12 +663,14 @@ mod tests {
             self.fx.borrow().clone()
         }
         fn apply(&self, s: Session, chains: Vec<ChainCfg>) -> Result<(), String> {
-            let mut fx = self.fx.borrow().clone();
-            merge_chains(&mut fx, chains);
-            fx.check()?;
-            crate::fx::save(&self.dirs.effects_file, &fx)?;
+            if !chains.is_empty() {
+                let mut fx = self.fx.borrow().clone();
+                merge_chains(&mut fx, chains);
+                fx.check()?;
+                crate::fx::save(&self.dirs.effects_file, &fx)?;
+                *self.fx.borrow_mut() = fx;
+            }
             session::save(&self.dirs.session_file, &s)?;
-            *self.fx.borrow_mut() = fx;
             *self.session.borrow_mut() = s;
             Ok(())
         }
@@ -653,8 +678,20 @@ mod tests {
             self.midi.borrow().clone()
         }
         fn set_midi(&self, v: Value) -> Result<(), String> {
+            if self.load_fault.get() == Some(LoadFault::Midi) {
+                return Err("blocked MIDI write".into());
+            }
             *self.midi.borrow_mut() = Some(v);
             Ok(())
+        }
+        fn settle(&self) -> Result<(), String> {
+            match self.load_fault.get() {
+                Some(LoadFault::Settle) => Err("blocked session write".into()),
+                Some(LoadFault::StateWrite) => {
+                    std::fs::create_dir(self.dirs.state_file().with_extension("json.tmp")).map_err(|e| e.to_string())
+                }
+                _ => Ok(()),
+            }
         }
     }
 
@@ -702,11 +739,93 @@ mod tests {
         let s = session_with("Voice", "Speakers");
         crate::fx::save(&dirs.effects_file, &fx).unwrap();
         session::save(&dirs.session_file, &s).unwrap();
-        (T { dirs, session: RefCell::new(s), fx: RefCell::new(fx), midi: RefCell::new(None) }, root)
+        (T { dirs, session: RefCell::new(s), fx: RefCell::new(fx), midi: RefCell::new(None), load_fault: Cell::new(None) }, root)
     }
 
     fn done(root: PathBuf) {
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    fn replacement_files(h: &T) -> (PathBuf, PathBuf) {
+        save(h, json!({ "name": "Original" })).unwrap();
+        let original = h.dirs.sets.join("Original.etcher");
+        let replacement = h.dirs.sets.join("Replacement.etcher");
+        let fx = FxFile { chains: vec![chain("Voice", 30.0)], ..Default::default() };
+        let mut set = build_set("Replacement", &session_with("Voice", "Headphones"), &fx);
+        set.midi = Some(json!({ "port": "Other", "map": [] }));
+        write_atomic(&replacement, &serde_json::to_string(&set).unwrap()).unwrap();
+        (original, replacement)
+    }
+
+    fn assert_detached(h: &T, original: &Path, original_bytes: &[u8], error: Fail) {
+        assert_eq!(error.0, 409);
+        assert!(error.1.contains("Use Save As"), "{error:?}");
+        let current = &view(h).unwrap()["current"];
+        assert_eq!(current["path"], Value::Null);
+        assert_eq!(current["dirty"], true);
+        assert_eq!(save(h, json!({})).unwrap_err().1, NEED_NAME);
+        assert_eq!(std::fs::read(original).unwrap().as_slice(), original_bytes);
+    }
+
+    #[test]
+    fn failures_before_live_changes_keep_the_previous_save_target() {
+        let (h, root) = host("load-before-change");
+        let (original, replacement) = replacement_files(&h);
+        h.session.borrow_mut().master.volume = 0.5;
+        let mix = state_hash(&h.session(), &h.fx());
+        for blocked in [&h.dirs.state_file(), &h.dirs.effects_file] {
+            let tmp = blocked.with_extension("json.tmp");
+            std::fs::create_dir(&tmp).unwrap();
+            let error = open(&h, json!({ "path": replacement })).unwrap_err();
+            assert_eq!(error.0, 409);
+            assert!(!error.1.contains("Use Save As"), "{error:?}");
+            assert_eq!(state_hash(&h.session(), &h.fx()), mix);
+            let current = &view(&h).unwrap()["current"];
+            assert_eq!(current["path"], original.to_string_lossy().as_ref());
+            assert_eq!(current["dirty"], true);
+            std::fs::remove_dir(tmp).unwrap();
+        }
+        assert_eq!(save(&h, json!({})).unwrap()["current"]["path"], original.to_string_lossy().as_ref());
+        done(root);
+    }
+
+    #[test]
+    fn a_failed_mixer_edit_after_an_effects_change_detaches_the_target() {
+        let (h, root) = host("load-partial-apply");
+        let (original, replacement) = replacement_files(&h);
+        let original_bytes = std::fs::read(&original).unwrap();
+        std::fs::create_dir(h.dirs.session_file.with_extension("json.tmp")).unwrap();
+        let error = open(&h, json!({ "path": replacement })).unwrap_err();
+        assert_eq!(h.session(), session_with("Voice", "Speakers"));
+        assert_eq!(h.fx().chain("Voice").unwrap().effects[0].params["mix"], 30.0);
+        assert_detached(&h, &original, &original_bytes, error);
+        done(root);
+    }
+
+    #[test]
+    fn failures_after_applying_a_set_leave_the_mix_available_for_save_as() {
+        for (tag, fault) in [("settle", LoadFault::Settle), ("midi", LoadFault::Midi), ("state", LoadFault::StateWrite)] {
+            let (h, root) = host(&format!("load-failed-{tag}"));
+            let (original, replacement) = replacement_files(&h);
+            let original_bytes = std::fs::read(&original).unwrap();
+            h.load_fault.set(Some(fault));
+            let error = if fault == LoadFault::StateWrite {
+                let error = new_set(&h).unwrap_err();
+                assert!(h.session().tracks.is_empty());
+                std::fs::remove_dir(h.dirs.state_file().with_extension("json.tmp")).unwrap();
+                error
+            } else {
+                let error = open(&h, json!({ "path": replacement, "midi": true })).unwrap_err();
+                assert_eq!(h.session(), session_with("Voice", "Headphones"));
+                assert!(h.midi().is_none());
+                error
+            };
+            assert_detached(&h, &original, &original_bytes, error);
+            let saved = save_as(&h, json!({ "name": "Recovered" })).unwrap();
+            assert_eq!(saved["current"]["name"], "Recovered");
+            assert_eq!(saved["current"]["dirty"], false);
+            done(root);
+        }
     }
 
     #[test]

@@ -14,6 +14,10 @@ async function replaceSet(action, { dirty, choice, statusFails = false, saveFail
     document: { addEventListener() {} },
     SHELL: false,
     S: { autosave: true },
+    sessionWrites: new Set(), sessionFailures: 0, FX: { failures: 0 },
+    sendSet: { flush: async () => true, busy: () => false },
+    sendPathParam: { busy: () => false }, sendScPath: { busy: () => false },
+    flushFx: () => undefined,
     post() {},
     h: (_tag, attrs) => attrs,
     dialog: (title, _body, buttons) => {

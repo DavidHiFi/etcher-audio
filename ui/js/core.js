@@ -145,18 +145,55 @@ function drag(el, move, end) {
   for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) el.addEventListener(t, stop, o);
 }
 // One throttle per target (an app, a device, an effect setting), so moving two at once loses neither.
-// Entries evict themselves once idle, so targets that come and go over a long session leave nothing behind (09-13c).
+// Keep one outstanding write and one latest value per target. File commands can
+// flush the trailing value immediately without racing the outstanding write.
 function throttleBy(keyOf, fn, ms) {
   const m = new Map();
-  return (...a) => {
-    const k = keyOf(...a); let t = m.get(k);
-    if (!t) { t = { last: 0, timer: null, gc: null, args: null }; m.set(k, t); }
-    t.args = a; clearTimeout(t.gc); t.gc = null;
-    const idle = () => { t.gc = setTimeout(() => { if (!t.args && !t.timer && m.get(k) === t) m.delete(k); }, ms); };
-    const wait = ms - (Date.now() - t.last);
-    if (wait <= 0) { t.last = Date.now(); const v = t.args; t.args = null; idle(); fn(...v); }
-    else if (!t.timer) t.timer = setTimeout(() => { t.timer = null; t.last = Date.now(); if (t.args) { const v = t.args; t.args = null; idle(); fn(...v); } else idle(); }, wait);
+  function schedule(k, t) {
+    if (t.pending || t.timer) return;
+    const wait = t.last + ms - Date.now();
+    if (wait <= 0) fire(k, t);
+    else t.timer = setTimeout(() => fire(k, t), wait);
+  }
+  function fire(k, t) {
+    clearTimeout(t.timer);
+    t.timer = null;
+    const args = t.args;
+    t.args = null;
+    t.last = Date.now();
+    const finished = () => {
+      t.pending = null;
+      if (t.args) schedule(k, t);
+      else t.gc = setTimeout(() => m.delete(k), ms);
+    };
+    const result = fn(...args);
+    if (result?.then) t.pending = result.finally(finished);
+    else finished();
+  }
+  const send = (...args) => {
+    const k = keyOf(...args);
+    let t = m.get(k);
+    if (!t) { t = { last: -Infinity }; m.set(k, t); }
+    if (t.gc) { clearTimeout(t.gc); t.gc = null; }
+    t.args = args;
+    schedule(k, t);
   };
+  send.busy = () => {
+    for (const t of m.values()) if (t.args || t.pending) return true;
+    return false;
+  };
+  send.flush = async () => {
+    for (;;) {
+      const writes = [];
+      for (const [k, t] of m) {
+        if (t.args && !t.pending) fire(k, t);
+        if (t.pending) writes.push(t.pending);
+      }
+      if (!writes.length) return true;
+      if ((await Promise.all(writes)).includes(false)) return false;
+    }
+  };
+  return send;
 }
 // onRemove(key, el), when given, runs for every element that leaves, so callers can drop per-item
 // state (ResizeObservers, peaks, selections) instead of leaking it when an item goes away (09-14).

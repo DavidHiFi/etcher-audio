@@ -18,10 +18,42 @@ function setTitle() {
 }
 function setsTake(j) {
   if (!j || !j.current) return;
+  ++setRequest;
   SETS.cur = j.current; SETS.dir = j.dir || ''; SETS.def = !!j.default_exists; SETS.recent = j.recent || []; SETS.at = Date.now();
   setTitle();
 }
-async function setsLoad() { SETS.at = Date.now(); try { setsTake(await api('/app/sets')); } catch (e) {} }
+let setRequest = 0;
+async function setsLoad() {
+  const request = ++setRequest;
+  SETS.at = Date.now();
+  try {
+    const status = await api('/app/sets');
+    if (request === setRequest) setsTake(status);
+  } catch (e) {}
+}
+// Never queue a second file command against what may be a different set by
+// the time the first picker, confirmation or load finishes.
+async function fileCommand(run) {
+  if (SETS.busy) return false;
+  SETS.busy = true;
+  ++setRequest;
+  try {
+    if (!await finishEdits()) return false;
+    return await run();
+  } finally {
+    SETS.busy = false;
+  }
+}
+async function finishEdits() {
+  const failures = sessionFailures + FX.failures;
+  // A new drag can start while the other queue is draining. Check both again
+  // before saving, and don't let a later success mask an earlier failed write.
+  do {
+    await Promise.allSettled([sendSet.flush(), flushFx(), ...sessionWrites]);
+    if (failures !== sessionFailures + FX.failures) return false;
+  } while (sessionWrites.size || sendSet.busy() || FX.saveQ || sendPathParam.busy() || sendScPath.busy());
+  return true;
+}
 async function setsAfter(j) { if (j && j.current) setsTake(j); else await setsLoad(); await Promise.all([loadSession(), loadFx()]); }
 // Before a set is swapped out: ask about unsaved changes, the way Live does. Resolves true to go on.
 async function setKeep() {
@@ -35,7 +67,7 @@ async function setKeep() {
     return false;
   }
   const current = status.current;
-  if (!current.dirty) return true;
+  if (!current.dirty && !sessUnsaved()) return true;
   return new Promise(res => {
     let done = false;
     const end = v => { if (!done) { done = true; res(v); } };
@@ -44,39 +76,52 @@ async function setKeep() {
       { label: "Don't save", kind: 'ghost', run: () => end(true) },
       { label: 'Save', kind: 'pri', run: () => end('save') },
     ], { dismiss: () => end(false) });
-  }).then(async v => v === 'save' ? setSave(false) : v);
+  }).then(async v => v === 'save' ? saveCurrent(false) : v);
 }
-// Writes the mixer and routing to disk now. A missing save route stays quiet.
+// Writes the mixer and routing to disk now.
 async function sessionSave() {
   try { const j = await api('/app/session/save', {}); META.session_unsaved = !!(j && j.session_unsaved); setTitle(); return true; }
   catch (e) { toast(e.status === 404 || e.status === 405 ? 'Can\'t save mixer alone. Save the set.' : e.message, 'bad'); return false; }
 }
-async function setSave(as) {
-  if (!as && S && S.autosave === false) await sessionSave();
+function setSave(as) { return fileCommand(() => saveCurrent(as)); }
+async function saveCurrent(as) {
+  if (!as && S && S.autosave === false && !(await sessionSave())) {
+    // A failed replacement may leave a working mix without a save target.
+    // It can still be saved to a new file even if the session disk is full.
+    try {
+      const status = await api('/app/sets');
+      if (!status?.current || status.current.path) return false;
+      setsTake(status);
+      as = true;
+    } catch { return false; }
+  }
   const name = (SETS.cur && SETS.cur.name) || 'Untitled';
   if (!as) {
     try { await setsAfter(await api('/app/sets/save', {})); toast('Saved.', 'ok'); return true; }
     catch (e) { if (e.need !== 'name') { toast(e.message, 'bad'); return false; } }
   }
   const path = await pickFile({ mode: 'save', title: 'Save set as', name: `${name === 'Untitled' ? 'My set' : name}.etcher`, ext: 'etcher', dir: SETS.dir });
-  if (!path) return false;
+  if (!path || !await finishEdits()) return false;
   try { await setsAfter(await api('/app/sets/save_as', { path })); toast('Saved.', 'ok'); return true; }
   catch (e) { toast(e.message, 'bad'); return false; }
 }
-async function setOpen(path) {
+function setOpen(path) { return fileCommand(() => openCurrent(path)); }
+async function openCurrent(path) {
   if (!path) path = await pickFile({ mode: 'open', title: 'Open a set', ext: 'etcher', dir: SETS.dir });
-  if (!path || !(await setKeep())) return;
+  if (!path || !await finishEdits() || !(await setKeep())) return;
   try { await setsAfter(await api('/app/sets/open', { path })); toast(`Opened ${SETS.cur ? SETS.cur.name : 'the set'}.`, 'ok'); }
-  catch (e) { toast(e.message, 'bad'); }
+  catch (e) { toast(e.message, 'bad'); await setsAfter(); }
 }
-async function setNew() {
+function setNew() { return fileCommand(newSet); }
+async function newSet() {
   if (!(await setKeep())) return;
   const fromDefault = SETS.def;
   try { await setsAfter(await api('/app/sets/new', {})); toast(fromDefault ? 'New set, started from your default set.' : 'New empty set.', 'ok'); }
-  catch (e) { toast(e.message, 'bad'); }
+  catch (e) { toast(e.message, 'bad'); await setsAfter(); }
 }
 // File > Revert to Saved, like Live: drop every change since the last save and load that save again.
-async function setRevert() {
+function setRevert() { return fileCommand(revertCurrent); }
+async function revertCurrent() {
   const c = SETS.cur;
   if (!c || !c.path) { toast('Save the set once first. Revert then goes back to that save.', 'info'); return; }
   const go = await new Promise(res => {
@@ -93,13 +138,15 @@ async function setRevert() {
     META.session_unsaved = false;
     await setsAfter(j);
     toast(`Back to the saved ${SETS.cur ? SETS.cur.name : 'set'}.`, 'ok');
-  } catch (e) { toast(e.message, 'bad'); }
+  } catch (e) { toast(e.message, 'bad'); await setsAfter(); }
 }
-async function setDefault() {
+function setDefault() { return fileCommand(saveDefault); }
+async function saveDefault() {
   try { await setsAfter(await api('/app/sets/save_default', {})); toast('Default set saved.', 'ok'); }
   catch (e) { toast(e.message, 'bad'); }
 }
-async function setDefaultClear() {
+function setDefaultClear() { return fileCommand(clearDefault); }
+async function clearDefault() {
   try { await setsAfter(await api('/app/sets/default/clear', {})); toast('Default set cleared.', 'ok'); }
   catch (e) { toast(e.message, 'bad'); }
 }
@@ -187,9 +234,10 @@ if (SHELL && !BUBBLE) document.addEventListener('keydown', e => {
 // `steps` undoes one change that was saved as several (a chain delete that moved strips too).
 async function undoStep(redo, steps = 1) {
   if (POPUP) { post({ t: 'relay', name: 'undo', data: !!redo }); return; }
-  if (undoStep.busy) return;
-  undoStep.busy = true;
+  if (SETS.busy) return;
+  SETS.busy = true;
   try {
+    if (!await finishEdits()) return;
     let r = { done: false };
     for (let i = 0; i < steps; i++) {
       const x = await api(redo ? '/app/redo' : '/app/undo', {});
@@ -205,11 +253,12 @@ async function undoStep(redo, steps = 1) {
     if (undoStep.t && undoStep.t.isConnected) undoStep.t.remove();
     undoStep.t = toast(r.done ? `${redo ? 'Redone' : 'Undone'}: ${r.label}` : redo ? 'Nothing to redo.' : 'Nothing to undo.', 'info');
   } catch (e) { toast(e.message, 'bad'); }
-  finally { undoStep.busy = false; }
+  finally { SETS.busy = false; }
 }
 // Every step you can go back or forward to, nearest first. Picking one undoes
 // (or redoes) everything up to and including it, in one go.
 async function undoHistory(at) {
+  if (!await finishEdits()) return;
   let hx;
   try { hx = await api('/app/undo/history'); } catch (e) { toast(e.message, 'bad'); return; }
   undoCounts = { back: (hx.back || []).length, ahead: (hx.ahead || []).length };

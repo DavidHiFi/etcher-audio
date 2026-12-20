@@ -16,6 +16,7 @@ function meterLine() {
   if (off || MT.es || typeof EventSource === 'undefined') return;
   const es = MT.es = new EventSource('/app/meters');
   es.onmessage = e => {
+    if (MT.es !== es) return;
     let j; try { j = JSON.parse(e.data); } catch { return; }
     MT.live = true; MT.running = !!j.running;
     // A Stream Deck or MIDI edit can leave the session itself unchanged.
@@ -40,7 +41,11 @@ function meterLine() {
     meterKick();
   };
   // The browser reconnects by itself; until then the mixer reloads on the old timer.
-  es.onerror = () => { MT.live = false; };
+  es.onerror = () => {
+    if (MT.es !== es) return;
+    MT.live = false;
+    meterKick();
+  };
 }
 // Canvas size follows the strip; redraw immediately after resizing so meters never flash blank mid-drag.
 const VMRO = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(list => {

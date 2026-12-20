@@ -190,24 +190,42 @@ async function addFx(it, sid = SM.sel) {
   if (it.t !== 'fx') plOpen(chain, [at]);
 }
 /* ---- preview listen: try a device on the selected track, heard only on the cue output. Nothing is saved. */
-const PLV = { on: lsGet('etcher.preview.on') === '1', now: null, busy: false, seq: 0 };
+const PLV = { on: lsGet('etcher.preview.on') === '1', now: null, active: null, write: null, busy: false, seq: 0 };
 const plPick = it => PLV.on ? previewFx(it) : addFx(it);
+// The mixer has one preview slot. Finish each write before sending the next one.
+function pvWrite(run) {
+  const job = PLV.write ? PLV.write.catch(() => {}).then(run) : run();
+  PLV.write = job;
+  return job.finally(() => { if (PLV.write === job) PLV.write = null; });
+}
+const pvClear = () => pvWrite(async () => {
+  await api('/app/preview/clear', {});
+  PLV.active = null;
+});
 async function previewFx(it) {
   const st = stripOf(SM.sel);
   if (!st) { toast('Select a track first.', 'info'); return; }
   if (it.inst) { toast('Instruments preview after adding them to a MIDI track.', 'info'); return; }
   const seq = ++PLV.seq, now = { it, sid: SM.sel, name: st.name || 'Main' };
-  try { await api('/app/preview/set', { strip: now.sid, effect: it.add }); }
-  catch (e) { if (seq === PLV.seq) toast(e.message, 'info'); return; }
+  try {
+    await pvWrite(async () => {
+      if (seq !== PLV.seq) return;
+      await api('/app/preview/set', { strip: now.sid, effect: it.add });
+      PLV.active = now;
+    });
+  } catch (e) { if (seq === PLV.seq) toast(e.message, 'info'); }
   if (seq !== PLV.seq) return;
-  PLV.now = now; paintPv(); pvSync();
+  PLV.now = PLV.active; paintPv(); pvSync();
   if (PLV.now === now && it.t !== 'fx') plOpen('__preview', [0]);
 }
 function pvStop() {
-  PLV.seq++;
-  if (!PLV.now) return Promise.resolve();
+  const seq = ++PLV.seq;
+  if (!PLV.active && !PLV.write) return Promise.resolve();
   PLV.now = null; paintPv();
-  return api('/app/preview/clear', {}).catch(e => toast(e.message, 'bad'));
+  return pvClear().catch(e => {
+    if (seq === PLV.seq) { PLV.now = PLV.active; paintPv(); }
+    toast(e.message, 'bad');
+  });
 }
 // A preview belongs to the track it started on, and needs the mixer and a cue output.
 function pvSync() {
@@ -224,7 +242,9 @@ async function pvKeep() {
       if (j && j.preview && j.state) { it.add.state = j.state; if (j.ctrl) it.add.ctrl = j.ctrl; }
       else toast(`Couldn't carry over the settings you changed. ${it.name} starts fresh.`, 'info');
     }
+    if (p !== PLV.now) return;
     await pvStop();
+    if (PLV.active) return;
     await addFx(it, p.sid);
   } finally { PLV.busy = false; paintPv(); }
 }
@@ -244,9 +264,13 @@ function initPv() {
   const show = () => sw.setAttribute('aria-checked', String(PLV.on));
   sw.onclick = () => { PLV.on = !PLV.on; lsSet('etcher.preview.on', PLV.on ? '1' : '0'); if (!PLV.on) pvStop(); show(); paintPl(); };
   show(); paintPv();
-  api('/app/preview/clear', {}).catch(() => {}); // one left over from before the page reloaded
+  pvClear().catch(() => {}); // one left over from before the page reloaded
 }
-const plOpen = (chain, path) => api('/app/plugins/open', { chain, path }).catch(e => toast(e.message, 'bad'));
+function plOpen(chain, path) {
+  // The rack can be reordered between a click and the mixer receiving it.
+  const id = chain === '__preview' ? undefined : effAt(chain, path)?.id;
+  return api('/app/plugins/open', { chain, path, id }).catch(e => toast(e.message, 'bad'));
+}
 (() => {
   const tree = $('#plTree'), q = $('#plQ');
   const rowOf = e => e.target.closest('.plr[data-key]');

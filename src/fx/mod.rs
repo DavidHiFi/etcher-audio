@@ -239,7 +239,7 @@ fn follow_steps(rack: &mut EffectCfg, renamed: &[(String, String)]) {
     }
 }
 
-fn step_by_id<'a>(effects: &'a [EffectCfg], id: &str) -> Option<&'a EffectCfg> {
+pub(crate) fn step_by_id<'a>(effects: &'a [EffectCfg], id: &str) -> Option<&'a EffectCfg> {
     effects.iter().find_map(|e| if e.id == id { Some(e) } else { step_by_id(&e.effects, id) })
 }
 
@@ -550,6 +550,33 @@ pub fn effect_at<'a>(c: &'a mut ChainCfg, path: &[usize]) -> Option<&'a mut Effe
     Some(e)
 }
 
+/// A plugin step's address for editor reuse and state saves. The bank assigns
+/// ids even to old files, so an editor never has to fall back to a list index.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct PluginStep {
+    chain: String,
+    id: String,
+    plugin: String,
+}
+
+impl PluginStep {
+    pub(crate) fn new(chain: &str, effect: &EffectCfg) -> Option<Self> {
+        if effect.id.trim().is_empty() {
+            return None;
+        }
+        Some(Self { chain: chain.to_ascii_lowercase(), id: effect.id.clone(), plugin: effect.identity() })
+    }
+
+    pub(crate) fn effect_mut<'a>(&self, file: &'a mut FxFile) -> Result<&'a mut EffectCfg, String> {
+        let chain = file.chains.iter_mut().find(|c| c.name.eq_ignore_ascii_case(&self.chain)).ok_or("the chain is gone")?;
+        let effect = step_by_id_mut(&mut chain.effects, &self.id).ok_or("the step is gone")?;
+        if effect.identity() != self.plugin {
+            return Err("the step now uses a different plug-in".into());
+        }
+        Ok(effect)
+    }
+}
+
 /// Every sidechain pick in a chain, as (place, strip id, post-fader?), for
 /// the mixer to arm each block. Places count into nested groups like
 /// `effect_at`.
@@ -656,10 +683,13 @@ pub fn seed() -> FxFile {
 
 // ---------------------------------------------------------------- the bank
 
+static NEXT_EDITOR_REVISION: AtomicU64 = AtomicU64::new(1);
+
 /// The shared, live copy of effects.json. The router reads it; the app edits it.
 pub struct Bank {
     file: RwLock<FxFile>,
     version: AtomicU64,
+    editor_revision: AtomicU64,
     /// Every chain passes sound through untouched.
     pub bypass: AtomicBool,
     /// Every route with a chain goes silent (the panic button).
@@ -679,6 +709,7 @@ impl Bank {
         Arc::new(Self {
             file: RwLock::new(file),
             version: AtomicU64::new(1),
+            editor_revision: AtomicU64::new(NEXT_EDITOR_REVISION.fetch_add(1, Ordering::Relaxed)),
             bypass: AtomicBool::new(false),
             muted: AtomicBool::new(false),
             path,
@@ -749,6 +780,15 @@ impl Bank {
         self.file.read().unwrap_or_else(|e| e.into_inner()).chain(name).cloned()
     }
 
+    pub(crate) fn editor_revision(&self) -> u64 {
+        self.editor_revision.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn editor_chain(&self, name: &str) -> Option<(ChainCfg, u64)> {
+        let file = self.file.read().unwrap_or_else(|e| e.into_inner());
+        Some((file.chain(name)?.clone(), self.editor_revision()))
+    }
+
     /// Like `chain`, but None at once when an edit is being saved, so the mix
     /// thread never waits on the app. The inner None means no such chain.
     fn try_chain(&self, name: &str) -> Option<Option<ChainCfg>> {
@@ -758,20 +798,36 @@ impl Bank {
 
     /// Change the file, check it, save it, and tell running chains.
     pub fn update(&self, f: impl FnOnce(&mut FxFile) -> Result<(), String>) -> Result<(), String> {
+        self.update_inner(None, false, f)
+    }
+
+    /// Open a saved set whose effects may have the same step ids.
+    pub(crate) fn replace(&self, f: impl FnOnce(&mut FxFile) -> Result<(), String>) -> Result<(), String> {
+        self.update_inner(None, true, f)
+    }
+
+    pub(crate) fn update_editor(&self, revision: u64, f: impl FnOnce(&mut FxFile) -> Result<(), String>) -> Result<(), String> {
+        self.update_inner(Some(revision), false, f)
+    }
+
+    fn update_inner(&self, revision: Option<u64>, replace: bool, f: impl FnOnce(&mut FxFile) -> Result<(), String>) -> Result<(), String> {
         let g = self.file.write().unwrap_or_else(|e| e.into_inner());
+        if revision.is_some_and(|r| r != self.editor_revision()) {
+            return Err("the effects were replaced while the window was open".into());
+        }
         let mut next = g.clone();
         f(&mut next)?;
-        self.put(g, next, true).map(|_| ())
+        self.put(g, next, true, replace).map(|_| ())
     }
 
     /// Swap in a whole file (undo and redo), without telling the watcher.
     /// Returns the file it replaced.
     pub fn restore(&self, next: FxFile) -> Result<FxFile, String> {
         let g = self.file.write().unwrap_or_else(|e| e.into_inner());
-        self.put(g, next, false)
+        self.put(g, next, false, true)
     }
 
-    fn put(&self, mut g: std::sync::RwLockWriteGuard<'_, FxFile>, mut next: FxFile, tell: bool) -> Result<FxFile, String> {
+    fn put(&self, mut g: std::sync::RwLockWriteGuard<'_, FxFile>, mut next: FxFile, tell: bool, replace: bool) -> Result<FxFile, String> {
         // Steps arriving without an id keep the id already at that place;
         // anything still unnamed (or sharing one) gets a fresh id, so every
         // saved step can be told apart from its neighbours.
@@ -785,6 +841,9 @@ impl Bank {
             }
         }
         let old = std::mem::replace(&mut *g, next);
+        if replace {
+            self.editor_revision.store(NEXT_EDITOR_REVISION.fetch_add(1, Ordering::Relaxed), Ordering::Release);
+        }
         if changed {
             self.version.fetch_add(1, Ordering::AcqRel);
         }
@@ -1797,6 +1856,127 @@ mod tests {
         assert!(bad.check().is_err());
         let mut c = f.chains[0].clone();
         assert_eq!(effect_at(&mut c, &[0, 1]).unwrap().kind, "gate");
+    }
+
+    #[test]
+    fn plugin_editor_state_follows_the_step_and_skips_a_replacement() {
+        for (kind, uid, path) in [
+            ("plugin", "ED57BD725C60467EA64DD2F400758B6F", ""),
+            ("vst2", "123", r"C:\Plugins\Effect.dll"),
+        ] {
+            let mut first = EffectCfg::new(kind, true, "First copy", &[]);
+            first.uid = uid.into();
+            first.path = path.into();
+            let mut second = first.clone();
+            second.id = fresh_id();
+            second.state = "AQ==".into();
+            let first_key = PluginStep::new("Mic", &first).unwrap();
+            let second_key = PluginStep::new("Mic", &second).unwrap();
+            assert_ne!(first_key, second_key);
+            let chain = ChainCfg { name: "Mic".into(), effects: vec![first, second], ..Default::default() };
+            let bank = Bank::new(FxFile { chains: vec![chain], ..Default::default() }, None);
+
+            bank.update(|f| {
+                let effects = &mut f.chains[0].effects;
+                let first = effects.remove(0);
+                let mut rack = EffectCfg::new("group", true, "Rack", &[]);
+                rack.effects.push(first);
+                effects.push(rack);
+                Ok(())
+            })
+            .unwrap();
+            let moved = bank.chain("Mic").unwrap();
+            assert_eq!(PluginStep::new("MIC", &moved.effects[1].effects[0]), Some(first_key.clone()));
+            assert_eq!(PluginStep::new("Mic", &moved.effects[0]), Some(second_key));
+            bank.update(|f| {
+                first_key.effect_mut(f)?.state = "Ag==".into();
+                Ok(())
+            })
+            .unwrap();
+            let saved = bank.chain("Mic").unwrap();
+            assert_eq!(saved.effects[0].state, "AQ==");
+            assert_eq!(saved.effects[1].effects[0].state, "Ag==");
+
+            bank.update(|f| {
+                let effects = &mut f.chains[0].effects;
+                let mut replacement = effects[0].clone();
+                replacement.id = fresh_id();
+                effects[1].effects[0] = replacement;
+                Ok(())
+            })
+            .unwrap();
+            let before = bank.snapshot();
+            let err = bank.update(|f| {
+                first_key.effect_mut(f)?.state = "Aw==".into();
+                Ok(())
+            });
+            assert_eq!(err.unwrap_err(), "the step is gone");
+            assert_eq!(bank.snapshot(), before);
+        }
+    }
+
+    #[test]
+    fn plugin_editor_key_requires_a_saved_id_and_the_original_plugin() {
+        let legacy = EffectCfg { kind: "vst2".into(), uid: "123".into(), path: r"C:\Plugins\Effect.dll".into(), ..Default::default() };
+        assert!(PluginStep::new("Mic", &legacy).is_none());
+        let chain = ChainCfg { name: "Mic".into(), effects: vec![legacy], ..Default::default() };
+        let bank = Bank::new(FxFile { chains: vec![chain], ..Default::default() }, None);
+        let mut file = bank.snapshot();
+        let key = PluginStep::new("Mic", &file.chains[0].effects[0]).unwrap();
+        file.chains[0].effects[0].path.make_ascii_lowercase();
+        assert!(key.effect_mut(&mut file).is_ok());
+
+        let mut changed_path = file.clone();
+        changed_path.chains[0].effects[0].path = r"C:\Plugins\Replacement.dll".into();
+        assert!(key.effect_mut(&mut changed_path).is_err());
+        let mut changed_uid = file.clone();
+        changed_uid.chains[0].effects[0].uid = "456".into();
+        assert!(key.effect_mut(&mut changed_uid).is_err());
+        file.chains[0].effects[0].kind = "plugin".into();
+        assert!(key.effect_mut(&mut file).is_err());
+    }
+
+    #[test]
+    fn plugin_editor_cannot_save_after_set_replace_or_undo_with_the_same_step_id() {
+        let mut plug = EffectCfg::new("plugin", true, "", &[]);
+        plug.uid = "ED57BD725C60467EA64DD2F400758B6F".into();
+        let step = PluginStep::new("Mic", &plug).unwrap();
+        let chain = ChainCfg { name: "Mic".into(), effects: vec![plug], ..Default::default() };
+        let bank = Bank::new(FxFile { chains: vec![chain], ..Default::default() }, None);
+        let before = bank.snapshot();
+        let (_, original) = bank.editor_chain("Mic").unwrap();
+
+        bank.update(|f| {
+            step.effect_mut(f)?.label = "Renamed while editing".into();
+            Ok(())
+        })
+        .unwrap();
+        bank.update_editor(original, |f| {
+            step.effect_mut(f)?.state = "AQ==".into();
+            Ok(())
+        })
+        .unwrap();
+        bank.replace(|f| {
+            step.effect_mut(f)?.state = "Ag==".into();
+            Ok(())
+        })
+        .unwrap();
+        let (_, loaded) = bank.editor_chain("Mic").unwrap();
+        assert_ne!(loaded, original);
+        assert!(bank.update_editor(original, |_| panic!("stale editor write")).is_err());
+        assert_eq!(bank.chain("Mic").unwrap().effects[0].state, "Ag==");
+
+        bank.restore(before).unwrap();
+        let (restored, revision) = bank.editor_chain("Mic").unwrap();
+        assert_ne!(revision, loaded);
+        assert_eq!(PluginStep::new("Mic", &restored.effects[0]), Some(step.clone()));
+        assert!(bank.update_editor(loaded, |_| panic!("stale editor write")).is_err());
+        bank.update_editor(revision, |f| {
+            step.effect_mut(f)?.state = "Aw==".into();
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(bank.chain("Mic").unwrap().effects[0].state, "Aw==");
     }
 
     #[test]

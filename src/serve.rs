@@ -1165,11 +1165,13 @@ fn route(app: &App, req: &Req) -> Out {
             crate::vst3::live::rescan(full).map_err(|e| (409, e))
         }
         ("POST", "/app/plugins/open") => {
-            let (chain, path) = plugin_step(&body()?)?;
+            let b = body()?;
+            let (chain, path) = plugin_step(&b)?;
             if chain == fx::PREVIEW {
                 return preview_open(app);
             }
-            crate::vst3::live::open_editor(app.bank(), &chain, &path).map_err(|e| (409, e))
+            let id = b.get("id").map(|v| v.as_str().filter(|s| !s.is_empty()).ok_or_else(|| bad("invalid plug-in ID"))).transpose()?;
+            crate::vst3::live::open_editor(app.bank(), &chain, &path, id).map_err(|e| (409, e))
         }
         ("POST", "/app/plugins/effect") => {
             let b = body()?;

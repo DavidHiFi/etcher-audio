@@ -1,7 +1,7 @@
 'use strict';
 // Effect chains and the device panel's effects.
 /* ================================================================ effects */
-const FX = { data: null, at: 0, open: new Set(), err: null };
+const FX = { data: null, at: 0, open: new Set(), err: null, failures: 0 };
 const kindOf = id => (FX.data && FX.data.kinds.find(k => k.id === id)) || null;
 const WORK = { 'tube-compressor': 'Squeezing', 'de-esser': 'Softening', gate: 'Closing', limiter: 'Catching' };
 async function loadFx() {
@@ -19,7 +19,29 @@ function paintFxViews() {
   if (BR.open && BR.tab === 'plugins') paintPl();
   paintDev();
 }
-async function fxPost(path, body, ok, onError) {
+// A chain replacement copies the whole rack. Apply earlier power and parameter
+// edits first so that copy cannot put an old setting back.
+function queueFx(edit) {
+  const next = (FX.saveQ || Promise.resolve()).then(edit).catch(e => {
+    FX.failures++;
+    toast(e.message, 'bad');
+    return null;
+  });
+  FX.saveQ = next;
+  next.then(() => { if (FX.saveQ === next) FX.saveQ = null; });
+  return next;
+}
+function flushFx() {
+  sendPathParam.flush();
+  sendScPath.flush();
+  queuedParams.clear();
+  return FX.saveQ;
+}
+function fxPost(path, body, ok, onError) {
+  flushFx();
+  return queueFx(() => writeFx(path, body, ok, onError));
+}
+async function writeFx(path, body, ok, onError) {
   const n = ++fxSent;
   try {
     const j = await api(path, body);
@@ -28,9 +50,10 @@ async function fxPost(path, body, ok, onError) {
     if (ok) toast(typeof ok === 'function' ? ok(j) : ok, 'ok');
     return j;
   } catch (e) {
+    FX.failures++;
     if (onError) onError(e.message);
     toast(e.message, 'bad');
-    loadFx();
+    await loadFx();
     return null;
   }
 }
@@ -39,12 +62,13 @@ const chainsCopy = () => JSON.parse(JSON.stringify(FX.data.chains));
 // so an older answer never pulls the control back under the pointer.
 let fxSent = 0;
 function fxTake(j, n) { if (n === fxSent) { FX.data = j; FX.at = Date.now(); } }
-// Chain saves run one after another, each built from the newest list, so two quick edits never undo each other.
 function saveChains(fn, ok) {
-  const run = () => { const c = chainsCopy(); if (fn(c) === false) return null; return fxPost('/app/fx/chains', { chains: c }, ok); };
-  const p = (FX.saveQ || Promise.resolve()).then(run, run);
-  FX.saveQ = p.catch(() => null);
-  return p;
+  flushFx();
+  return queueFx(() => {
+    const chains = chainsCopy();
+    if (fn(chains) === false) return null;
+    return writeFx('/app/fx/chains', { chains }, ok);
+  });
 }
 const isLog = p => p.kind === 'number' && p.unit === 'Hz' && p.min > 0 && p.max / p.min >= 10;
 const toPos = (p, v) => isLog(p) ? Math.round(1000 * Math.log(v / p.min) / Math.log(p.max / p.min)) : v;
@@ -516,9 +540,30 @@ function plugBody(x, chain, path) {
 // One setting of a device inside a rack. Drag across it or scroll on it to
 // change it, double-click to go back to the default, click the number to type
 // one. Switches and pick lists change with a click.
-const sendPathParam = throttleBy((chain, path, id) => [chain, JSON.stringify(path), id].join('|'), (chain, path, id, value) => { const n = ++fxSent; return api('/app/fx/effect', { chain, path, params: { [id]: value } }).then(j => { fxTake(j, n); if (n === fxSent && /^macro\d$/.test(id)) syncMinis(chain); }).catch(e => toast(e.message, 'bad')); }, 90);
+// Keep one waiting value per knob while the mixer is busy. A rack edit or
+// file command ends the group, so later moves never jump ahead of it.
+const queuedParams = new Map();
+function writeParameter(body, macro) {
+  const key = JSON.stringify([body.chain, body.path, Object.keys(body.params || {})]);
+  const waiting = queuedParams.get(key);
+  if (waiting) { Object.assign(waiting, body); return; }
+  queuedParams.set(key, body);
+  queueFx(async () => {
+    if (queuedParams.get(key) === body) queuedParams.delete(key);
+    const n = ++fxSent;
+    const j = await api('/app/fx/effect', body);
+    fxTake(j, n);
+    if (macro) syncMinis(body.chain);
+    return j;
+  });
+}
+const sendPathParam = throttleBy((chain, path, id) => JSON.stringify([chain, path, id]), (chain, path, id, value) => {
+  writeParameter({ chain, path, params: { [id]: value } }, /^macro\d$/.test(id));
+}, 90);
 // A compressor/gate sidechain pick rides beside the params, through the same route.
-const sendScPath = throttleBy((chain, path) => [chain, JSON.stringify(path), 'sc'].join('|'), (chain, path, sc_src, sc_post) => { const n = ++fxSent; return api('/app/fx/effect', { chain, path, sc_src, sc_post }).then(j => fxTake(j, n)).catch(e => toast(e.message, 'bad')); }, 90);
+const sendScPath = throttleBy((chain, path) => JSON.stringify([chain, path]), (chain, path, sc_src, sc_post) => {
+  writeParameter({ chain, path, sc_src, sc_post });
+}, 90);
 const SC_HELP = 'Pick your voice; the game ducks under it. Post-fader = after fader. Before effects = at the door.';
 function scStrips() {
   const s = SM.data && SM.data.session;

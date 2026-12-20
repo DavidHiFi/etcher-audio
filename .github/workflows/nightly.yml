@@ -37,6 +37,8 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node tests/sets-regression.mjs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node --test tests/edits-regression.mjs tests/preview-regression.mjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -B packaging/test_check_release.py
       - name: Build the mixer
         run: cargo build --locked --release --bins

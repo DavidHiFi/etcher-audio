@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 use super::plugin::{Instance, Runner};
 use super::{b64, editor, on_ui, on_ui_timeout, post_ui, scan, unb64};
 use crate::fx::effects::Effect;
-use crate::fx::{effect_at, Bank, EffectCfg};
+use crate::fx::{effect_at, Bank, EffectCfg, PluginStep};
 use crate::miditrack::{Timed, MAX_EVENTS};
 
 /// The sample rate a plugin is loaded at when only its window is wanted.
@@ -32,6 +32,8 @@ fn state_hash(state: &str, ctrl: &str) -> u64 {
 /// What the audio side, the plugin thread and the API share about one plugin.
 pub struct Shared {
     pub uid: String,
+    step: Option<PluginStep>,
+    editor_revision: AtomicU64,
     pub name: Mutex<String>,
     pub rate: f64,
     pub place: Mutex<(String, Vec<usize>)>,
@@ -116,25 +118,34 @@ fn live() -> Vec<Arc<Shared>> {
     g.iter().filter_map(Weak::upgrade).collect()
 }
 
-/// Standalone editor instances (opened for a chain that is not running),
-/// by (chain, place, uid): a second click reuses the one window instead of
-/// loading a second copy whose saves would race the first (F8).
-static STANDALONE: OnceLock<Mutex<HashMap<(String, Vec<usize>, String), Weak<Instance>>>> = OnceLock::new();
+/// Standalone editor instances follow the step when it moves in its chain.
+type EditorKey = (u64, PluginStep);
+static STANDALONE: OnceLock<Mutex<HashMap<EditorKey, Weak<Instance>>>> = OnceLock::new();
 
-fn standalone_map() -> &'static Mutex<HashMap<(String, Vec<usize>, String), Weak<Instance>>> {
+fn standalone_map() -> &'static Mutex<HashMap<EditorKey, Weak<Instance>>> {
     STANDALONE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn standalone_inst(key: &(String, Vec<usize>, String)) -> Option<Arc<Instance>> {
-    standalone_map().lock().unwrap().get(key).and_then(Weak::upgrade)
+fn standalone_inst(step: &EditorKey) -> Option<Arc<Instance>> {
+    standalone_map().lock().unwrap().get(step).and_then(Weak::upgrade)
 }
 
-fn remember_standalone(key: &(String, Vec<usize>, String), inst: &Arc<Instance>) {
-    standalone_map().lock().unwrap().insert(key.clone(), Arc::downgrade(inst));
+fn remember_standalone(step: EditorKey, inst: Arc<Instance>) -> Arc<Instance> {
+    let mut editors = standalone_map().lock().unwrap();
+    editors.retain(|_, i| i.strong_count() > 0);
+    let slot = editors.entry(step).or_default();
+    if let Some(existing) = slot.upgrade() {
+        return existing;
+    }
+    *slot = Arc::downgrade(&inst);
+    inst
 }
 
-fn forget_standalone(key: &(String, Vec<usize>, String)) {
-    standalone_map().lock().unwrap().remove(key);
+fn forget_standalone(step: &EditorKey, inst: &Arc<Instance>) {
+    let mut editors = standalone_map().lock().unwrap();
+    if editors.get(step).is_some_and(|i| i.ptr_eq(&Arc::downgrade(inst))) {
+        editors.remove(step);
+    }
 }
 
 /// The rate a standalone editor load should use: a running plugin's rate
@@ -180,6 +191,8 @@ impl PluginFx {
     pub fn new(chain: &str, path: &[usize], e: &EffectCfg, rate: f32, ch: usize) -> Self {
         let shared = Arc::new(Shared {
             uid: e.uid.to_ascii_uppercase(),
+            step: PluginStep::new(chain, e),
+            editor_revision: AtomicU64::new(0),
             name: Mutex::new(if e.name.is_empty() { e.uid.clone() } else { e.name.clone() }),
             rate: rate as f64,
             place: Mutex::new((chain.to_string(), path.to_vec())),
@@ -395,10 +408,11 @@ fn schedule_harvest(s: &Arc<Shared>, inst: &Arc<Instance>) {
 /// save/quit paths (in `serve.rs`/`session.rs`, outside this module's files)
 /// so window knob moves are not lost while a window is still open.
 pub fn harvest_all(bank: &Arc<Bank>) -> usize {
+    let revision = bank.editor_revision();
     let mut saved = 0;
     for s in live() {
-        // A browser preview is in no chain, so there is nowhere to save it.
-        if s.place.lock().unwrap().0 == crate::fx::PREVIEW {
+        let Some(step) = &s.step else { continue };
+        if s.editor_revision.load(Ordering::Acquire) != revision {
             continue;
         }
         let Some(inst) = s.inst.lock().unwrap().clone() else { continue };
@@ -410,14 +424,8 @@ pub fn harvest_all(bank: &Arc<Bank>) -> usize {
             }
         });
         let Some((st, ct)) = got else { continue };
-        let (chain, path) = s.place.lock().unwrap().clone();
-        let uid = s.uid.clone();
-        let r = bank.update(|f| {
-            let c = f.chains.iter_mut().find(|c| c.name.eq_ignore_ascii_case(&chain)).ok_or("the chain is gone")?;
-            let e = effect_at(c, &path).ok_or("the step is gone")?;
-            if !e.is_plugin() || !e.uid.eq_ignore_ascii_case(&uid) {
-                return Err("the chain changed while saving".into());
-            }
+        let r = bank.update_editor(revision, |f| {
+            let e = step.effect_mut(f)?;
             e.state = st;
             e.ctrl = ct;
             Ok(())
@@ -759,37 +767,49 @@ pub fn rescan(full: bool) -> Result<Value, String> {
     Ok(json!({"ok": true, "scanning": true}))
 }
 
-fn find_cfg(bank: &Bank, chain: &str, path: &[usize]) -> Result<EffectCfg, String> {
-    let mut c = bank.chain(chain).ok_or_else(|| format!("there is no chain called \"{chain}\""))?;
-    let e = effect_at(&mut c, path).ok_or_else(|| format!("chain \"{chain}\" has no step at {path:?}"))?;
-    Ok(e.clone())
+fn find_cfg(bank: &Bank, chain: &str, path: &[usize], id: Option<&str>) -> Result<(EffectCfg, u64), String> {
+    let (mut c, revision) = bank.editor_chain(chain).ok_or_else(|| format!("there is no chain called \"{chain}\""))?;
+    let e = if let Some(id) = id {
+        crate::fx::step_by_id(&c.effects, id).ok_or("This plug-in is no longer in the chain.")?
+    } else {
+        effect_at(&mut c, path).ok_or_else(|| format!("chain \"{chain}\" has no step at {path:?}"))?
+    };
+    Ok((e.clone(), revision))
 }
 
 /// POST /app/plugins/open: show a plugin's own window. Uses the running copy
 /// when a route runs the chain, otherwise loads one just for editing. When the
 /// window closes, its settings are saved into the chain.
-pub fn open_editor(bank: &Arc<Bank>, chain: &str, path: &[usize]) -> Result<Value, String> {
-    let cfg = find_cfg(bank, chain, path)?;
+pub fn open_editor(bank: &Arc<Bank>, chain: &str, path: &[usize], id: Option<&str>) -> Result<Value, String> {
+    let (cfg, revision) = find_cfg(bank, chain, path, id)?;
     if cfg.is_vst2() {
-        return crate::vst2::live::open_editor(bank, chain, path);
+        return crate::vst2::live::open_editor(bank, chain, &cfg, revision);
     }
     if !cfg.is_plugin() {
         return Err(format!("step {path:?} in \"{chain}\" is not a plugin"));
     }
-    let uid = cfg.uid.to_ascii_uppercase();
-    let running = live().into_iter().find(|s| {
-        let p = s.place.lock().unwrap();
-        p.0.eq_ignore_ascii_case(chain) && p.1 == path && s.uid == uid && s.inst.lock().unwrap().is_some()
-    });
-    let key = (chain.to_string(), path.to_vec(), uid.clone());
-    let (inst, shared, standalone_key) = match &running {
-        Some(s) => (s.inst.lock().unwrap().clone().unwrap(), Some(Arc::clone(s)), None),
+    let step = PluginStep::new(chain, &cfg).ok_or("the plugin step has no saved id")?;
+    let key = (revision, step.clone());
+    let existing = standalone_inst(&key);
+    let running = if existing.is_none() {
+        live().into_iter().rev().filter(|s| s.step.as_ref() == Some(&step)).find_map(|s| {
+            let previous = s.editor_revision.load(Ordering::Acquire);
+            if previous != 0 && previous != revision {
+                return None;
+            }
+            let inst = s.inst.lock().unwrap().clone()?;
+            Some((inst, s))
+        })
+    } else {
+        None
+    };
+    let (inst, shared) = match running {
+        Some((inst, s)) => (inst, Some(s)),
         None => {
-            if let Some(existing) = standalone_inst(&key) {
-                // Already open (or loading) for this step: reuse that one
-                // instance and window instead of loading a second copy.
-                (existing, None, Some(key))
+            if let Some(inst) = existing {
+                (inst, None)
             } else {
+                let uid = cfg.uid.to_ascii_uppercase();
                 // Cache only: a miss must not start a scan on this HTTP
                 // thread. A rescan (plugin list) fills the cache first.
                 let info = scan::load_cache().find(&uid).filter(|p| Path::new(&p.path).exists()).ok_or_else(|| format!("plugin {uid} is not in the plugin list yet (rescan plugins first)"))?;
@@ -803,54 +823,64 @@ pub fn open_editor(bank: &Arc<Bank>, chain: &str, path: &[usize]) -> Result<Valu
                     Ok(i)
                 })
                 .ok_or_else(|| format!("{uid_msg} is still loading after 60 s (the plugin thread may be busy with a hung plugin)"))??;
-                let inst = Arc::new(loaded);
-                remember_standalone(&key, &inst);
-                (inst, None, Some(key))
+                (Arc::new(loaded), None)
             }
         }
     };
     let title = format!("{} - {}", inst.name, chain);
-    let (bank, chain_s, path_v, uid2) = (Arc::clone(bank), chain.to_string(), path.to_vec(), cfg.uid.clone());
+    let used_running = shared.is_some();
+    let standalone_key = (!used_running).then(|| key.clone());
+    let open_shared = shared.clone();
+    let open_bank = Arc::clone(bank);
+    let bank = Arc::clone(bank);
     let on_close: editor::OnClose = Box::new(move |i: &Arc<Instance>| {
+        if shared.is_none() {
+            forget_standalone(&key, i);
+        }
         match i.state() {
-        Ok((st, ct)) => {
-            let (st, ct) = (b64(&st), if ct.is_empty() { String::new() } else { b64(&ct) });
-            if let Some(s) = &shared {
-                s.applied.store(state_hash(&st, &ct), Ordering::Relaxed);
-            }
-            let r = bank.update(|f| {
-                let c = f.chains.iter_mut().find(|c| c.name.eq_ignore_ascii_case(&chain_s)).ok_or("the chain is gone")?;
-                let e = effect_at(c, &path_v).ok_or("the step is gone")?;
-                if !e.is_plugin() || !e.uid.eq_ignore_ascii_case(&uid2) {
-                    return Err("the chain changed while the window was open".into());
+            Ok((st, ct)) => {
+                let (st, ct) = (b64(&st), if ct.is_empty() { String::new() } else { b64(&ct) });
+                let h = state_hash(&st, &ct);
+                let r = bank.update_editor(revision, |f| {
+                    let e = step.effect_mut(f)?;
+                    e.state = st;
+                    e.ctrl = ct;
+                    Ok(())
+                });
+                match r {
+                    Ok(()) => {
+                        if let Some(s) = &shared {
+                            s.applied.store(h, Ordering::Relaxed);
+                        }
+                        crate::applog::info("plugins", format!("saved {}'s settings", i.name));
+                    }
+                    Err(e) => crate::applog::warn("plugins", format!("could not save {}'s settings: {e}", i.name)),
                 }
-                e.state = st;
-                e.ctrl = ct;
-                Ok(())
-            });
-            match r {
-                Ok(()) => crate::applog::info("plugins", format!("saved {}'s settings", i.name)),
-                Err(e) => crate::applog::warn("plugins", format!("could not save {}'s settings: {e}", i.name)),
+                // Reconcile layout or controller changes, even while the chain is paused.
+                if let Some(s) = &shared {
+                    let _ = s.harvested.lock().unwrap().take();
+                    i.refresh_metadata();
+                    schedule_reconcile(s, i);
+                }
             }
-            // The window may have changed the layout or the controller map
-            // while it was open: fold any restart flags in now (cheap path
-            // is the next audio block's reconcile), so the running copy
-            // picks them up even if the chain is paused.
-            if let Some(s) = &shared {
-                let _ = s.harvested.lock().unwrap().take();
-                i.refresh_metadata();
-                schedule_reconcile(s, i);
-            }
-        }
-        Err(e) => crate::applog::warn("plugins", e),
-        }
-        if let Some(k) = &standalone_key {
-            forget_standalone(k);
+            Err(e) => crate::applog::warn("plugins", e),
         }
     });
-    let used_running = running.is_some();
     let name = inst.name.clone();
-    match on_ui_timeout(30, move || editor::open(inst, &title, true, on_close)) {
+    match on_ui_timeout(30, move || {
+        if open_bank.editor_revision() != revision {
+            return Err("the effects changed before the window opened".into());
+        }
+        let inst = match standalone_key {
+            Some(key) => remember_standalone(key, inst),
+            None => inst,
+        };
+        let opened = editor::open(inst, &title, true, on_close)?;
+        if let Some(s) = open_shared {
+            s.editor_revision.store(revision, Ordering::Release);
+        }
+        Ok(opened)
+    }) {
         Some(Ok(_)) => {}
         Some(Err(e)) => return Err(e),
         None => return Err(format!("{name}'s window did not answer in time (the plugin thread may be busy)")),
@@ -938,6 +968,23 @@ fn reapply(inst: &Instance, moved: &[(String, f32)]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn open_uses_the_clicked_id_even_when_another_copy_takes_its_place() {
+        let mut file = crate::fx::seed();
+        let copy = |id: &str| EffectCfg {
+            kind: "plugin".into(),
+            uid: "same-plugin".into(),
+            id: id.into(),
+            ..Default::default()
+        };
+        let chain = file.chains[0].name.clone();
+        file.chains[0].effects = vec![copy("second"), copy("first")];
+        let bank = Bank::new(file, None);
+        assert_eq!(find_cfg(&bank, &chain, &[0], Some("first")).unwrap().0.id, "first");
+        assert!(find_cfg(&bank, &chain, &[0], Some("gone")).is_err());
+        assert_eq!(find_cfg(&bank, &chain, &[0], None).unwrap().0.id, "second");
+    }
 
     #[test]
     fn the_loading_marker_names_one_plugin() {

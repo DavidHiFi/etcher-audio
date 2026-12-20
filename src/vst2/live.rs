@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 use super::host::{fnv1a, Instance, Runner, MAX_CHUNK_BYTES};
 use super::{b64, editor, scan, unb64};
 use crate::fx::effects::Effect;
-use crate::fx::{effect_at, Bank, EffectCfg};
+use crate::fx::{Bank, EffectCfg, PluginStep};
 use crate::miditrack::{Timed, MAX_EVENTS};
 use crate::vst3::{on_ui_timeout, post_ui};
 
@@ -40,15 +40,26 @@ fn decode_state(state: &str) -> Result<Option<Vec<u8>>, String> {
     Ok(Some(unb64(state)?))
 }
 
-/// Editor-only instances (loaded just to show a window for a step that is
-/// not running), keyed by (uid, file, chain, path) so opening the same step
-/// twice raises the one window instead of loading a second plugin.
-static EDIT_ONLY: Mutex<Vec<(String, String, String, Vec<usize>, Arc<Instance>)>> = Mutex::new(Vec::new());
+/// Editor-only instances follow the step when it moves in its chain.
+type EditorKey = (u64, PluginStep);
+static EDIT_ONLY: Mutex<Vec<(EditorKey, Weak<Instance>)>> = Mutex::new(Vec::new());
+
+fn standalone_inst(step: &EditorKey) -> Option<Arc<Instance>> {
+    EDIT_ONLY.lock().unwrap().iter().find(|(key, _)| key == step).and_then(|(_, inst)| inst.upgrade())
+}
+
+fn remember_standalone(step: EditorKey, inst: &Arc<Instance>) {
+    let mut editors = EDIT_ONLY.lock().unwrap();
+    editors.retain(|(_, i)| i.strong_count() > 0);
+    editors.push((step, Arc::downgrade(inst)));
+}
 
 /// What the audio side, the plugin thread and the API share about one plugin.
 pub struct Shared {
     pub uid: String,
     pub file: String,
+    step: Option<PluginStep>,
+    editor_revision: AtomicU64,
     pub name: Mutex<String>,
     pub rate: f64,
     pub place: Mutex<(String, Vec<usize>)>,
@@ -94,6 +105,8 @@ impl Vst2Fx {
         let shared = Arc::new(Shared {
             uid: e.uid.trim().to_string(),
             file: e.path.trim().to_string(),
+            step: PluginStep::new(chain, e),
+            editor_revision: AtomicU64::new(0),
             name: Mutex::new(shown),
             rate: rate as f64,
             place: Mutex::new((chain.to_string(), path.to_vec())),
@@ -347,12 +360,6 @@ pub fn rescan(full: bool) {
     });
 }
 
-fn find_cfg(bank: &Bank, chain: &str, path: &[usize]) -> Result<EffectCfg, String> {
-    let mut c = bank.chain(chain).ok_or_else(|| format!("there is no chain called \"{chain}\""))?;
-    let e = effect_at(&mut c, path).ok_or_else(|| format!("chain \"{chain}\" has no step at {path:?}"))?;
-    Ok(e.clone())
-}
-
 /// The running browser preview of this plugin, once it has loaded (waiting up
 /// to `max` for that).
 fn preview_inst(uid: &str, file: &str, max: std::time::Duration) -> Result<Arc<Instance>, String> {
@@ -398,31 +405,29 @@ pub fn preview_state(uid: &str, file: &str) -> Result<String, String> {
 /// POST /app/plugins/open for a VST2 step: show the plugin's own window. Uses
 /// the running copy when a route runs the chain, otherwise loads one just for
 /// editing. When the window closes, its settings are saved into the chain.
-pub fn open_editor(bank: &Arc<Bank>, chain: &str, path: &[usize]) -> Result<Value, String> {
-    let cfg = find_cfg(bank, chain, path)?;
-    if !cfg.is_vst2() {
-        return Err(format!("step {path:?} in \"{chain}\" is not a VST2 plugin"));
-    }
-    let (uid, file) = (cfg.uid.trim().to_string(), cfg.path.trim().to_string());
-    let running = live().into_iter().find(|s| {
-        let p = s.place.lock().unwrap();
-        p.0.eq_ignore_ascii_case(chain) && p.1 == path && s.uid == uid && s.file.eq_ignore_ascii_case(&file) && s.inst.lock().unwrap().is_some()
-    });
-    let (inst, shared) = match &running {
-        Some(s) => (s.inst.lock().unwrap().clone().unwrap(), Some(Arc::clone(s))),
+pub(crate) fn open_editor(bank: &Arc<Bank>, chain: &str, cfg: &EffectCfg, revision: u64) -> Result<Value, String> {
+    let step = PluginStep::new(chain, cfg).ok_or("the plugin step has no saved id")?;
+    let key = (revision, step.clone());
+    let existing = standalone_inst(&key);
+    let running = if existing.is_none() {
+        live().into_iter().rev().filter(|s| s.step.as_ref() == Some(&step)).find_map(|s| {
+            let previous = s.editor_revision.load(Ordering::Acquire);
+            if previous != 0 && previous != revision {
+                return None;
+            }
+            let inst = s.inst.lock().unwrap().clone()?;
+            Some((inst, s))
+        })
+    } else {
+        None
+    };
+    let (inst, shared) = match running {
+        Some((inst, s)) => (inst, Some(s)),
         None => {
-            // Already editing this step: raise that window instead of
-            // loading a second plugin instance.
-            let existing = EDIT_ONLY
-                .lock()
-                .unwrap()
-                .iter()
-                .find(|e| e.0 == uid && e.1.eq_ignore_ascii_case(&file) && e.2.eq_ignore_ascii_case(chain) && e.3 == path)
-                .map(|e| Arc::clone(&e.4));
             if let Some(inst) = existing {
                 (inst, None)
             } else {
-                let info = scan::locate(&uid, &file)?;
+                let info = scan::locate(cfg.uid.trim(), cfg.path.trim())?;
                 // The rate a running plugin uses if there is one, else the
                 // editor default.
                 let rate = live()
@@ -440,23 +445,32 @@ pub fn open_editor(bank: &Arc<Bank>, chain: &str, path: &[usize]) -> Result<Valu
                         None
                     }
                 };
-                let loaded = on_ui_timeout(30, move || Instance::load_with_state(Path::new(&info.path), rate, bytes.as_deref()))
-                    .ok_or_else(|| "plugin is still loading after 30 s".to_string())?;
-                let inst = loaded?;
+                let load_key = key.clone();
+                let inst = on_ui_timeout(30, move || -> Result<Arc<Instance>, String> {
+                    if let Some(inst) = standalone_inst(&load_key) {
+                        return Ok(inst);
+                    }
+                    let inst = Arc::new(Instance::load_with_state(Path::new(&info.path), rate, bytes.as_deref())?);
+                    remember_standalone(load_key, &inst);
+                    Ok(inst)
+                })
+                .ok_or_else(|| "plugin is still loading after 30 s".to_string())??;
                 if !inst.state_warning.is_empty() {
                     crate::applog::warn("plugins", inst.state_warning.clone());
                 }
-                let inst = Arc::new(inst);
-                EDIT_ONLY.lock().unwrap().push((uid.clone(), file.clone(), chain.to_string(), path.to_vec(), Arc::clone(&inst)));
                 (inst, None)
             }
         }
     };
     let title = format!("{} - {}", inst.name, chain);
-    let (bank, chain_s, path_v) = (Arc::clone(bank), chain.to_string(), path.to_vec());
+    let used_running = shared.is_some();
+    let open_shared = shared.clone();
+    let open_bank = Arc::clone(bank);
+    let bank = Arc::clone(bank);
     let on_close: editor::OnClose = Box::new(move |i: &Arc<Instance>| {
         if shared.is_none() {
-            EDIT_ONLY.lock().unwrap().retain(|e| !Arc::ptr_eq(&e.4, i));
+            let closed = Arc::downgrade(i);
+            EDIT_ONLY.lock().unwrap().retain(|(_, inst)| !inst.ptr_eq(&closed));
         }
         // The window session may have changed the plugin's channel counts
         // with or without a word: have the runner re-check before its next
@@ -468,13 +482,8 @@ pub fn open_editor(bank: &Arc<Bank>, chain: &str, path: &[usize]) -> Result<Valu
             Ok(bytes) => {
                 let st = b64(&bytes);
                 let h = state_hash(&st);
-                let r = bank.update(|f| {
-                    let c = f.chains.iter_mut().find(|c| c.name.eq_ignore_ascii_case(&chain_s)).ok_or("the chain is gone")?;
-                    let e = effect_at(c, &path_v).ok_or("the step is gone")?;
-                    if !e.is_vst2() || e.uid.trim() != uid || !e.path.trim().eq_ignore_ascii_case(&file) {
-                        return Err("the chain changed while the window was open".into());
-                    }
-                    e.state = st;
+                let r = bank.update_editor(revision, |f| {
+                    step.effect_mut(f)?.state = st;
                     Ok(())
                 });
                 match r {
@@ -490,19 +499,24 @@ pub fn open_editor(bank: &Arc<Bank>, chain: &str, path: &[usize]) -> Result<Valu
             Err(e) => crate::applog::warn("plugins", e),
         }
     });
-    let used_running = running.is_some();
     let name = inst.name.clone();
-    let edit_inst = Arc::clone(&inst);
-    match on_ui_timeout(10, move || editor::open(inst, &title, true, on_close)) {
-        Some(Ok(_)) => {}
-        Some(Err(e)) => {
-            // No window will ever close for this one: do not leave the
-            // editor-only copy registered (a retry loads it afresh).
-            if !used_running {
-                EDIT_ONLY.lock().unwrap().retain(|x| !Arc::ptr_eq(&x.4, &edit_inst));
-            }
-            return Err(e);
+    match on_ui_timeout(10, move || {
+        if open_bank.editor_revision() != revision {
+            return Err("the effects changed before the window opened".into());
         }
+        if let Some(s) = &open_shared {
+            let previous = s.editor_revision.load(Ordering::Acquire);
+            if previous != 0 && previous != revision {
+                return Err("the effects changed before the window opened".into());
+            }
+            s.editor_revision.store(revision, Ordering::Release);
+        }
+        let inst = if used_running { inst } else { standalone_inst(&key).unwrap_or(inst) };
+        let opened = editor::open(inst, &title, true, on_close)?;
+        Ok(opened)
+    }) {
+        Some(Ok(_)) => {}
+        Some(Err(e)) => return Err(e),
         None => return Err("plugin window is still opening after 10 s".into()),
     }
     Ok(json!({"ok": true, "plugin": name, "running": used_running}))

@@ -56,28 +56,38 @@ const letter = i => i < 26 ? String.fromCharCode(65 + i) : String(i + 1);
 // Session replies can land out of order (a poll sent before a change answers after it).
 // Each request takes a number when it is sent, and a reply older than the one shown is dropped.
 let sessSent = 0, sessShown = 0;
+const sessionWrites = new Set();
+let sessionFailures = 0;
+function sessionWrite(path, body) {
+  const write = api(path, body);
+  sessionWrites.add(write);
+  write.then(() => sessionWrites.delete(write), () => {
+    sessionFailures++;
+    sessionWrites.delete(write);
+  });
+  return write;
+}
 async function sessApi(path, body) {
   const n = ++sessSent;
-  const j = await api(path, body);
+  const j = await (body === undefined ? api(path) : sessionWrite(path, body));
   if (n > sessShown) {
     sessShown = n;
     SM.data = j;
-    // The desk can skip repainting when only the live levels change.
-    if (!MT.live) {
-      const live = {};
-      for (const strip of j.live?.strips || []) live[strip.id] = strip;
-      MT.fb = live;
-      meterKick();
-    }
+    // Keep the fallback in step with the accepted session even while streaming.
+    const live = Object.create(null);
+    for (const strip of j.live?.strips || []) live[strip.id] = strip;
+    MT.fb = live;
+    if (!MT.live) meterKick();
   }
   return j;
 }
 let sendErrAt = 0;
 const sendSet = throttleBy((id, body) => id + '|' + Object.keys(body).join(',') + '|' + Object.keys(body.sends || {}).sort().join(','), (id, body) => {
   sessShown = ++sessSent; // polls already on the way still hold the old value
-  api('/app/session/set', { strip: id, ...body }).catch(e => {
+  return sessionWrite('/app/session/set', { strip: id, ...body }).catch(e => {
     const now = Date.now();
     if (now - sendErrAt > 5000) { sendErrAt = now; toast(e.message, 'bad'); }
+    return false;
   });
 }, 50);
 // desk.js paintSession skips its repaint when the saved session is unchanged, which

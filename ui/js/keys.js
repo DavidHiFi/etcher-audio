@@ -95,10 +95,10 @@ const canSurf = () => !SURF.prefs && !$$('.scrim').some(s => !s.hidden);
 
 const KEYS = [
   // Sets and the app
-  { id: 'sets.new', keys: ['Ctrl+N'], group: 'Sets', label: 'New Set', run: () => setNew() },
-  { id: 'sets.open', keys: ['Ctrl+O'], group: 'Sets', label: 'Open Set', run: () => setOpen() },
-  { id: 'sets.save', keys: ['Ctrl+S'], group: 'Sets', label: 'Save Set', run: () => setSave(false) },
-  { id: 'sets.saveAs', keys: ['Ctrl+Shift+S'], group: 'Sets', label: 'Save Set As', run: () => setSave(true) },
+  { id: 'sets.new', keys: ['Ctrl+N'], group: 'Sets', label: 'New Set', once: true, run: () => setNew() },
+  { id: 'sets.open', keys: ['Ctrl+O'], group: 'Sets', label: 'Open Set', once: true, run: () => setOpen() },
+  { id: 'sets.save', keys: ['Ctrl+S'], group: 'Sets', label: 'Save Set', once: true, run: () => setSave(false) },
+  { id: 'sets.saveAs', keys: ['Ctrl+Shift+S'], group: 'Sets', label: 'Save Set As', once: true, run: () => setSave(true) },
   { id: 'sets.undo', keys: ['Ctrl+Z'], group: 'Sets', label: 'Undo', pop: true, run: () => undoStep(false) },
   { id: 'sets.redo', keys: ['Ctrl+Y', 'Ctrl+Shift+Z'], group: 'Sets', label: 'Redo', pop: true, run: () => undoStep(true) },
   { id: 'sets.undoHistory', keys: ['Ctrl+Alt+Z'], group: 'Sets', label: 'Undo history', run: () => undoHistory() },
