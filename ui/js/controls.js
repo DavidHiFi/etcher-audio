@@ -1,5 +1,12 @@
 'use strict';
 // Knob, send bar and fader.
+function editLevelKey(e, edit) {
+  if (e.key === 'Enter' || e.key === 'F2') {
+    e.preventDefault(); edit();
+  } else if (!e.ctrlKey && !e.altKey && !e.metaKey && /^[0-9.,+-]$/.test(e.key)) {
+    e.preventDefault(); edit(e.key);
+  }
+}
 /* ---- knob */
 const KA = 135, KR = 12, KX = 18, KY = 17;
 const kpt = (deg, r = KR) => { const a = deg * Math.PI / 180; return [(KX + r * Math.sin(a)).toFixed(2), (KY - r * Math.cos(a)).toFixed(2)]; };
@@ -30,10 +37,11 @@ function knob(o) {
   el.querySelector('.kl').onclick = e => { e.stopPropagation(); o.onLabel && o.onLabel(); };
   // With o.parse the number is clickable: type a level, Enter keeps it, Esc backs out (same as the send bars).
   if (o.parse) txt.dataset.tip = 'Click to enter a level';
-  const edit = () => {
+  const edit = first => {
     if (el._ed) return;
-    const inp = h('input', { class: 'sin num', value: txt.textContent, 'aria-label': `${o.aria || o.label}, ${o.editHint || 'enter a level in dB'}`, inputmode: 'decimal', spellcheck: 'false', autocomplete: 'off' });
-    inp._at = performance.now(); el._ed = inp; txt.replaceWith(inp); inp.focus(); inp.select();
+    const inp = h('input', { class: 'sin num', value: first == null ? txt.textContent : first, 'aria-label': `${o.aria || o.label}, ${o.editHint || 'enter a level in dB'}`, inputmode: 'decimal', spellcheck: 'false', autocomplete: 'off' });
+    inp._at = performance.now(); el._ed = inp; txt.replaceWith(inp); inp.focus();
+    if (first == null) inp.select(); else inp.setSelectionRange(inp.value.length, inp.value.length);
     let done = false;
     const finish = ok => {
       if (done) return; done = true;
@@ -73,9 +81,11 @@ function knob(o) {
   });
   el.addEventListener('wheel', e => { e.preventDefault(); setV(o.fromPos(clamp(o.toPos(v) - Math.sign(e.deltaY) * (e.shiftKey ? 0.005 : 0.02))), true); }, { passive: false });
   el.addEventListener('keydown', e => {
+    if (e.target !== el) return;
     const d = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[e.key];
     if (d) { e.preventDefault(); setV(o.fromPos(clamp(o.toPos(v) + d * (e.shiftKey ? 0.005 : 0.02))), true); }
     else if (e.key === 'Home' || e.key === 'Delete') { e.preventDefault(); setV(o.def, true); }
+    else if (o.parse) editLevelKey(e, edit);
   });
   draw();
   return el;
@@ -133,11 +143,11 @@ function sendBar(o) {
   });
   el.addEventListener('wheel', e => { e.preventDefault(); nudge(-Math.sign(e.deltaY) * (e.shiftKey ? 0.005 : 0.02)); }, { passive: false });
   el.addEventListener('keydown', e => {
+    if (e.target !== el) return;
     const d = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[e.key];
     if (d) { e.preventDefault(); nudge(d * (e.shiftKey ? 0.005 : 0.02)); }
     else if (e.key === 'Home' || e.key === 'Delete') { e.preventDefault(); setV(o.def, true); }
-    else if (o.parse && !e.ctrlKey && !e.altKey && !e.metaKey && /^[0-9.,+-]$/.test(e.key)) { e.preventDefault(); edit(e.key); }
-    else if (o.parse && (e.key === 'Enter' || e.key === 'F2')) { e.preventDefault(); edit(); }
+    else if (o.parse) editLevelKey(e, edit);
   });
   draw();
   return el;

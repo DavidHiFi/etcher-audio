@@ -116,7 +116,7 @@ const KEYS = [
   { id: 'tracks.duplicate', keys: ['Ctrl+D'], group: 'Tracks', label: 'Duplicate the selected track', mixer: true, once: true, when: selStripEl, run: () => duplicateStrip(SM.sel) },
   { id: 'tracks.rename', keys: ['Ctrl+R'], group: 'Tracks', label: 'Rename the selected track', mixer: true, once: true, when: selStripEl, run: () => { const el = selStripEl(); renameStrip(el, el.querySelector('.nm')); } },
   { id: 'tracks.group', keys: ['Ctrl+G'], group: 'Tracks', label: 'Group the selected tracks', mixer: true, once: true, run: () => groupSelected() },
-  { id: 'tracks.delete', keys: ['Delete'], group: 'Tracks', label: 'Delete what is selected', mixer: true, when: e => SM.data && !(e.target.closest && e.target.closest('#browser, #prefs')), run: () => { if (!(DSEL && deleteDevice())) deleteSelected(); } },
+  { id: 'tracks.delete', keys: ['Delete'], group: 'Tracks', label: 'Delete what is selected', mixer: true, when: e => SM.data && !(e.target.closest && e.target.closest('#browser, #prefs, [role=slider]')), run: () => { if (!(DSEL && deleteDevice())) deleteSelected(); } },
   { id: 'tracks.selPrev', keys: ['ArrowLeft'], group: 'Tracks', label: 'Select the track to the left', mixer: true, when: stripFocus, run: () => selStep(-1) },
   { id: 'tracks.selNext', keys: ['ArrowRight'], group: 'Tracks', label: 'Select the track to the right', mixer: true, when: stripFocus, run: () => selStep(1) },
   { id: 'tracks.selFirst', keys: ['Home'], group: 'Tracks', label: 'Select the first track', mixer: true, when: stripFocus, run: () => selStep('first') },

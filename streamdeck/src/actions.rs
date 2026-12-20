@@ -477,12 +477,32 @@ fn render_live(action: &str, s: &Value, d: &Data, nav: &Nav) -> Face {
             let meta = fx.kinds.get(&e.kind).and_then(|k| k.params.iter().find(|p| p.id == param));
             let v = fx.param(e, param).unwrap_or(0.0);
             let down = st(s, "value").starts_with('-');
-            let g = if e.tape_stop_play(param) { "tape-stop" } else { glyph_for_param(param, down) };
-            let label = if st(s, "name").is_empty() { meta.map(|m| m.label.clone()).filter(|l| !l.is_empty()).unwrap_or_else(|| param.to_string()) } else { st(s, "name").to_string() };
+            let tape = e.tape_stop_play(param);
+            let g = if tape { "tape-stop" } else { glyph_for_param(param, down) };
+            let label = if !st(s, "name").is_empty() {
+                st(s, "name").to_string()
+            } else if tape {
+                match (st(s, "mode"), st(s, "value")) {
+                    ("hold", _) => "Hold Stop",
+                    (_, "0") => "Stop",
+                    (_, "1") => "Play",
+                    _ => "Play/Stop",
+                }.to_string()
+            } else {
+                meta.map(|m| m.label.clone()).filter(|l| !l.is_empty()).unwrap_or_else(|| param.to_string())
+            };
             if e.kind == "plugin" || meta.is_some_and(|m| m.kind == "switch") {
                 let momentary = matches!(param, "clear" | "undo");
-                let on = v >= 0.5 && !momentary && (e.on || e.tape_stop_play(param));
-                Face { glyph: g, glyph_color: if on { gfx::GREEN } else { gfx::TEXT }, label: gfx::fit(&label, 10), dot: if momentary { None } else { Some(if on { gfx::GREEN } else { gfx::DIM }) }, ..Default::default() }
+                let bypassed = tape && (!e.on || fx.bypass);
+                let on = v >= 0.5 && !momentary && e.on && !bypassed;
+                Face {
+                    glyph: g,
+                    glyph_color: if on { gfx::GREEN } else { gfx::TEXT },
+                    label: gfx::fit(&label, 10),
+                    dot: if momentary { None } else { Some(if on { gfx::GREEN } else { gfx::DIM }) },
+                    dim: bypassed,
+                    ..Default::default()
+                }
             } else {
                 Face { glyph: g, value: value_text(v), label: gfx::fit(&label, 10), ..Default::default() }
             }
@@ -1056,6 +1076,24 @@ mod tests {
             ]}]
         })));
         let mut s = json!({"chain": "c", "effect": "Tape", "param": "play", "mode": "hold", "face": "own"});
+        for (mode, value, label) in [("hold", "0", "Hold Stop"), ("set", "0", "Stop"), ("set", "1", "Play"), ("toggle", "toggle", "Play/Stop")] {
+            let mut key = json!({"chain": "c", "effect": "Tape", "param": "Play", "mode": mode, "value": value});
+            assert_eq!(render("setting", &key, &d, &nav).label, label);
+            key["name"] = json!("My tape");
+            assert_eq!(render("setting", &key, &d, &nav).label, "My tape");
+        }
+        let bypassed = render("setting", &s, &d, &nav);
+        assert!(bypassed.dim);
+        assert_ne!(bypassed.glyph_color, gfx::GREEN);
+        d.fx.as_mut().unwrap().bypass = false;
+        assert!(render("setting", &s, &d, &nav).dim);
+        d.fx.as_mut().unwrap().chains[0].effects[0].kids[0].kids[0].on = true;
+        let playing = render("setting", &s, &d, &nav);
+        assert!(!playing.dim);
+        assert_eq!(playing.glyph_color, gfx::GREEN);
+        d.fx.as_mut().unwrap().bypass = true;
+        assert!(render("setting", &s, &d, &nav).dim);
+        d.fx.as_mut().unwrap().chains[0].effects[0].kids[0].kids[0].on = false;
         assert!(mode("setting", &s) == Mode::Hold);
         assert_eq!(own_state("setting", &s, &d, &nav), Some(0));
         for (event, value) in [(Ev::Down, 0), (Ev::Up, 1)] {

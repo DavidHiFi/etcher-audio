@@ -492,6 +492,11 @@ function knobBody(x, chain, path, k) {
   if (!k.params.length) body.append(h('small', { text: k.about }));
   return body;
 }
+function tapePlaying(params) {
+  // An untouched Tape Stop starts playing. Older sets can store "play".
+  const value = params?.Play ?? Object.entries(params || {}).find(([key]) => key.toLowerCase() === 'play')?.[1];
+  return Number(value ?? 1) >= .5;
+}
 // The plug-in window is available here and on the folded device's wrench.
 function plugBody(x, chain, path) {
   const open = h('button', { class: 'btn sm pgo', type: 'button', 'aria-label': `Open the ${effName(x)} window`, 'data-tip': 'Open the plug-in window to change its settings' }, icon('wrench'), h('span', { text: 'Open window' }));
@@ -517,14 +522,15 @@ function plugBody(x, chain, path) {
       : rackOff ? 'Turn on the enclosing rack.'
       : FX.data?.bypass ? 'Turn all devices on.'
       : !running ? 'Turn on the mixer to use Play.'
-      : (FX.data?.used?.[chain] && !FX.data.used[chain].some(route => route.enabled)) ? 'Turn on a track using this chain.'
+      : FX.data?.used && !FX.data.used[chain]?.length ? 'Choose this chain on a track.'
+      : FX.data?.used && !FX.data.used[chain].some(route => route.enabled) ? 'Turn on a track using this chain.'
       : '';
     const message = error || (pending ? 'Saving…' : reason);
     const powerLabel = on ? 'Bypass' : 'Enable';
     if (powerText.textContent !== powerLabel) powerText.textContent = powerLabel;
     power.disabled = pending;
     play.disabled = pending || !!reason;
-    const pressed = String(Number(device.params?.Play) >= .5);
+    const pressed = String(tapePlaying(device.params));
     if (play.getAttribute('aria-pressed') !== pressed) play.setAttribute('aria-pressed', pressed);
     if (status.textContent !== message) status.textContent = message;
     status.hidden = !message;
@@ -534,7 +540,7 @@ function plugBody(x, chain, path) {
     pending = true;
     error = '';
     sync();
-    await fxPost('/app/fx/effect', { chain, path, ...values }, null, message => { error = message; });
+    await fxPost('/app/fx/effect', { chain, path, step_id: device.id, ...values }, null, message => { error = message; });
     pending = false;
     sync();
   };

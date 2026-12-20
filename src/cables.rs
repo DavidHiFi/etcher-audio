@@ -8,6 +8,7 @@
 //! and nothing needs them installed.
 
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::path::Path;
 
 pub const INPUTS: usize = 8;
@@ -87,27 +88,33 @@ impl Cables {
     /// choice for machines without Etcher's driver, never an automatic
     /// preference in the replacement path.
     pub fn auto_bind(&mut self, seen: &[Seen]) {
-        let foreign = !seen.iter().any(|s| etcher_slot(&s.name).is_some());
+        let foreign = !seen.iter().any(|s| is_etcher(&s.name));
         self.auto_bind_with(seen, foreign);
     }
 
     /// `auto_bind`, with the fallback to other makers' virtual cables spelled
     /// out: with `foreign` false only Etcher's own endpoints are bound.
+    /// Endpoints already claimed by another cable stay with that cable.
     pub fn auto_bind_with(&mut self, seen: &[Seen], foreign: bool) {
-        let take = |flow: &str, n: usize| -> Option<String> {
+        let mut taken: HashSet<_> = self.list.iter().filter(|c| !c.bound.is_empty()).map(|c| c.bound.clone()).collect();
+        let find = |flow: &str, n: usize, taken: &HashSet<String>| -> Option<String> {
             if let Some(s) = seen.iter().find(|s| s.flow == flow && etcher_match(flow, n, &s.name)) {
-                return Some(s.name.clone());
+                return (!taken.contains(&s.name)).then(|| s.name.clone());
             }
             if !foreign {
                 return None;
             }
             let mut matches: Vec<&Seen> = seen.iter().filter(|s| s.flow == flow && looks_virtual(&s.name) && !is_feed(&s.name)).collect();
             matches.sort_by_key(|s| rank(&s.name));
-            let pair = matches.iter().find(|s| pair_number(&s.name) == Some(n));
+            let pair = matches.iter().find(|s| pair_number(&s.name) == Some(n) && !taken.contains(&s.name));
             if let Some(s) = pair {
                 return Some(s.name.clone());
             }
-            matches.get(n - 1).map(|s| s.name.clone())
+            // Leave numbered endpoints for their own slots. A gap in those
+            // numbers can still take the first unclaimed plain cable.
+            matches.iter()
+                .find(|s| pair_number(&s.name).is_none() && !taken.contains(&s.name))
+                .map(|s| s.name.clone())
         };
         for c in self.list.iter_mut() {
             if !c.bound.is_empty() {
@@ -117,28 +124,45 @@ impl Cables {
             if n == 0 {
                 continue;
             }
-            if let Some(d) = take(&c.flow, n) {
-                c.bound = d;
+            if let Some(device) = find(&c.flow, n, &taken) {
+                taken.insert(device.clone());
+                c.bound = device;
             }
         }
     }
 
     /// Move cables onto Etcher's own device of the same number when it is
     /// installed and the cable points at nothing that is there now, or at
-    /// another maker's cable. Returns how many moved.
+    /// another maker's cable or another Etcher slot. Returns how many moved.
     pub fn prefer_etcher(&mut self, seen: &[Seen]) -> usize {
-        let mut moved = 0;
-        for c in self.list.iter_mut() {
+        let mut moves = Vec::new();
+        for (index, c) in self.list.iter().enumerate() {
             let n = c.id.trim_start_matches(['i', 'n', 'o', 'u', 't']).parse().unwrap_or(0);
             let Some(own) = seen.iter().find(|s| s.flow == c.flow && etcher_match(&c.flow, n, &s.name)) else { continue };
             if c.bound == own.name {
                 continue;
             }
             let gone = !seen.iter().any(|s| s.name == c.bound);
-            if c.bound.is_empty() || gone || rank(&c.bound) == 1 {
-                c.bound = own.name.clone();
-                moved += 1;
+            if c.bound.is_empty() || gone || rank(&c.bound) <= 1 {
+                moves.push((index, &own.name));
             }
+        }
+        // Swaps can proceed together. When a partial scan leaves a cable in
+        // place, defer any moves that would claim its endpoint.
+        loop {
+            let moving: HashSet<_> = moves.iter().map(|(index, _)| *index).collect();
+            let blocked: HashSet<_> = self.list.iter().enumerate()
+                .filter(|(index, _)| !moving.contains(index))
+                .map(|(_, cable)| &cable.bound)
+                .collect();
+            moves.retain(|(_, name)| !blocked.contains(name));
+            if moves.len() == moving.len() {
+                break;
+            }
+        }
+        let moved = moves.len();
+        for (index, name) in moves {
+            self.list[index].bound.clone_from(name);
         }
         moved
     }
@@ -184,7 +208,8 @@ impl Cables {
 
 /// Matrix VAIO names carry their slot number: `... Input 3` is slot 3.
 fn pair_number(name: &str) -> Option<usize> {
-    let low = name.to_lowercase();
+    let label = name.trim().split_once(" (").map_or(name, |(label, _)| label);
+    let low = label.to_lowercase();
     if !(low.contains("input") || low.contains("output")) {
         return None;
     }
@@ -208,12 +233,23 @@ fn looks_virtual(name: &str) -> bool {
     low.contains("etcher") || low.contains("matrix") || low.contains("cable") || low.contains("virtual") || low.contains("vaio")
 }
 
+fn is_etcher(name: &str) -> bool {
+    let name = name.trim();
+    etcher_slot(name).is_some()
+        || name.eq_ignore_ascii_case(crate::vdev::DEVICE)
+        || name.rsplit_once(" (").is_some_and(|(_, driver)| is_etcher_driver_suffix(driver))
+}
+
+fn is_etcher_driver_suffix(suffix: &str) -> bool {
+    suffix.strip_suffix(')').is_some_and(|driver| driver.eq_ignore_ascii_case(crate::vdev::DEVICE))
+}
+
 /// Who gets first claim on a slot: Etcher's own ends (0), other makers'
 /// two-ended cables (1), then any other virtual end, like an interface's own
 /// loopback pair (2).
 fn rank(name: &str) -> u8 {
     let low = name.to_lowercase();
-    if etcher_slot(name).is_some() || low.contains(&crate::vdev::DEVICE.to_lowercase()) {
+    if is_etcher(name) {
         0
     } else if low.contains("matrix") || low.contains("cable") || low.contains("vaio") {
         1
@@ -226,8 +262,8 @@ fn rank(name: &str) -> u8 {
 /// "(Etcher Virtual Audio)" part Windows adds.
 fn etcher_slot(name: &str) -> Option<crate::vdev::Slot> {
     let n = name.trim();
-    let n = match n.rfind(" (") {
-        Some(a) if n.ends_with(')') => &n[..a],
+    let n = match n.rsplit_once(" (") {
+        Some((label, driver)) if is_etcher_driver_suffix(driver) => label,
         _ => n,
     };
     crate::vdev::parse_slot(n)
@@ -342,6 +378,74 @@ mod tests {
         c.auto_bind(&devices);
         assert_eq!(c.device_of("in1"), Some("CABLE Output (VB-Audio)"));
         assert_eq!(c.device_of("out1"), Some("CABLE Input (VB-Audio)"));
+    }
+
+    #[test]
+    fn sparse_matrix_slot_is_bound_only_once() {
+        let mut c = Cables::plan();
+        c.bind("out2", "Virtual Audio Matrix Output 2").unwrap();
+        c.auto_bind(&[seen("Virtual Audio Matrix Output 2", "render")]);
+        assert_eq!(c.device_of("out1"), None);
+        assert_eq!(c.device_of("out2"), Some("Virtual Audio Matrix Output 2"));
+    }
+
+    #[test]
+    fn sparse_numbered_endpoints_leave_room_for_plain_cables() {
+        let mut c = Cables::plan();
+        let matrix = "Virtual Audio Matrix Output 2 (VB-Audio Matrix VAIO)";
+        let cable = "CABLE Input (VB-Audio)";
+        let devices = [seen(matrix, "render"), seen(cable, "render")];
+        c.auto_bind(&devices);
+        assert_eq!(c.device_of("out1"), Some(cable));
+        assert_eq!(c.device_of("out2"), Some(matrix));
+        assert_eq!(c.device_of("out3"), None);
+    }
+
+    #[test]
+    fn sparse_matrix_endpoint_starts_in_its_numbered_slot() {
+        let mut c = Cables::plan();
+        c.auto_bind(&[seen("Virtual Audio Matrix Output 2", "render")]);
+        assert_eq!(c.device_of("out1"), None);
+        assert_eq!(c.device_of("out2"), Some("Virtual Audio Matrix Output 2"));
+    }
+
+    #[test]
+    fn prefer_etcher_repairs_crossed_slots() {
+        let first = "Etcher Virtual Output 1 (Etcher Virtual Audio)";
+        let second = "Etcher Virtual Output 2 (Etcher Virtual Audio)";
+        let mut c = Cables::plan();
+        c.bind("out1", second).unwrap();
+        c.bind("out2", first).unwrap();
+        assert_eq!(c.prefer_etcher(&[seen(second, "render")]), 0);
+        assert_eq!(c.device_of("out1"), Some(second));
+        assert_eq!(c.device_of("out2"), Some(first));
+        let devices = [seen(first, "render"), seen(second, "render")];
+        assert_eq!(c.prefer_etcher(&devices), 2);
+        assert_eq!(c.device_of("out1"), Some(first));
+        assert_eq!(c.device_of("out2"), Some(second));
+        assert_eq!(c.prefer_etcher(&devices), 0);
+    }
+
+    #[test]
+    fn unnamed_etcher_slot_still_disables_foreign_fallback() {
+        let mut c = Cables::plan();
+        c.auto_bind(&[
+            seen("Line (Etcher Virtual Audio)", "render"),
+            seen("Virtual Audio Matrix Output 1", "render"),
+        ]);
+        assert_eq!(c.device_of("out1"), None);
+    }
+
+    #[test]
+    fn similar_names_from_other_drivers_leave_matrix_fallback_available() {
+        let mut c = Cables::plan();
+        let matrix = "Virtual Audio Matrix Output 1";
+        c.auto_bind(&[
+            seen("Etcher Virtual Audio Bridge", "render"),
+            seen("Etcher Virtual Output 1 (Other Driver)", "render"),
+            seen(matrix, "render"),
+        ]);
+        assert_eq!(c.device_of("out1"), Some(matrix));
     }
 
     #[test]

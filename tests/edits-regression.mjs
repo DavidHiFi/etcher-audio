@@ -48,6 +48,15 @@ function mixer() {
   };
 }
 
+test('Tape Stop agrees with the Deck for default, mixed case and explicit Play values', () => {
+  const m = mixer();
+  assert.equal(m.run('tapePlaying()'), true);
+  assert.equal(m.run('tapePlaying({})'), true);
+  assert.equal(m.run('tapePlaying({play: 0})'), false);
+  assert.equal(m.run('tapePlaying({PLAY: 1})'), true);
+  assert.equal(m.run('tapePlaying({PLAY: 1, Play: 0})'), false);
+});
+
 test('bypassing A then deleting B does not switch A back on', async () => {
   const m = mixer(), slow = m.delay();
   const power = m.run("fxPost('/app/fx/effect', { chain: 'C', path: [0], on: false })");

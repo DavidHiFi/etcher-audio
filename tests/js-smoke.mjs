@@ -73,9 +73,8 @@ function makeSandbox() {
 }
 
 /** Load one page file into a fresh sandbox; the appended shim exports names. */
-function load(rel, exportNames, extraShim = '') {
+function load(rel, exportNames, extraShim = '', sandbox = makeSandbox()) {
   const code = readFileSync(join(ROOT, rel), 'utf8');
-  const sandbox = makeSandbox();
   const ctx = vm.createContext(sandbox);
   const shim = `\n;globalThis.__x = { ${exportNames.join(', ')} }; ${extraShim}\n`;
   new vm.Script(code + shim, { filename: rel }).runInContext(ctx, { timeout: 5000 });
@@ -226,6 +225,77 @@ try {
   x.resetSave();
   eq('reset restores the original owner of the default chord', x.owner('Ctrl+S'), 'sets.save');
 } catch (e) { ok(`keys.js validates stored shortcuts (${e.message})`, false); }
+
+section('keys.js Delete routing');
+try {
+  const sandbox = makeSandbox();
+  const deleted = [];
+  let keydown;
+  sandbox.document.addEventListener = (type, handler, capture) => {
+    if (type === 'keydown' && !capture) keydown = handler;
+  };
+  Object.assign(sandbox, {
+    POPUP: false, BUBBLE: false, SM: { data: {}, tab: 'session' }, DSEL: null,
+    $: () => ({ classList: { contains: name => name === 'on' } }),
+    typingIn: () => false, closeMenu() {},
+    deleteSelected: () => deleted.push('track'),
+    deleteDevice: () => { deleted.push('device'); return true; },
+  });
+  load('ui/js/keys.js', [], '', sandbox);
+  const pressDelete = (...ancestors) => keydown({
+    code: 'Delete', key: 'Delete',
+    target: { closest: selectors => selectors.split(',').some(selector => ancestors.includes(selector.trim())) },
+    preventDefault() {},
+  });
+  pressDelete('[role=slider]');
+  eq('a focused mixer slider protects the selected track', deleted, []);
+  sandbox.DSEL = 'device';
+  pressDelete('[role=slider]');
+  eq('a focused mixer slider protects the selected device', deleted, []);
+  pressDelete('#devBody');
+  eq('Delete still removes a selected device from its panel', deleted, ['device']);
+  sandbox.DSEL = null;
+  pressDelete('.strip');
+  eq('Delete still removes a selected track from its strip', deleted, ['device', 'track']);
+} catch (e) { ok(`keys.js routes Delete (${e.message})`, false); }
+
+section('controls.js send keyboard editing');
+try {
+  const sandbox = makeSandbox();
+  sandbox.performance = { now: () => 1 };
+  sandbox.h = (tag, attrs = {}, ...children) => {
+    const listeners = {};
+    const part = { style: {}, dataset: {}, setAttribute() {}, replaceWith() {} };
+    return {
+      ...part, ...attrs, listeners, firstChild: children[0] || part,
+      querySelector: () => ({ ...part, firstChild: part }),
+      addEventListener: (type, handler) => { listeners[type] = handler; },
+      focus() {}, select() {}, setSelectionRange() {},
+    };
+  };
+  const { x } = load('ui/js/controls.js', ['knob', 'sendBar'], '', sandbox);
+  function press(control, key, mods = {}) {
+    const event = { key, target: control, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {}, ...mods };
+    control.listeners.keydown(event);
+    return event.defaultPrevented;
+  }
+  for (const [name, makeControl] of [['wide knob', x.knob], ['narrow bar', x.sendBar]]) {
+    const levels = [];
+    const control = makeControl({ label: 'A', def: 1, text: String, toPos: Number, parse: Number, onInput: level => levels.push(level) });
+    ok(`${name} leaves Enter on its routing button alone`, !press(control, 'Enter', { target: control.firstChild }) && !control._ed);
+    ok(`${name} leaves label key presses out of the level editor`, !press(control, 'Delete', { target: control.firstChild }) && !levels.length);
+    ok(`${name} leaves a modified number shortcut alone`, !press(control, '0', { ctrlKey: true }) && !control._ed);
+    ok(`${name} consumes 0 before the track mute shortcut`, press(control, '0'));
+    eq(`${name} seeds the editor with 0`, control._ed.value, '0');
+    press(control._ed, 'Enter');
+    eq(`${name} commits the send edit`, levels, [0]);
+    for (const key of ['Enter', 'F2']) {
+      ok(`${name} opens the current value with ${key}`, press(control, key) && control._ed.value === '0');
+      press(control._ed, 'Escape');
+    }
+    eq(`${name} cancels without changing the send`, levels, [0]);
+  }
+} catch (e) { ok(`send controls handle keyboard editing (${e.message})`, false); }
 
 section('controls.js knob geometry');
 try {

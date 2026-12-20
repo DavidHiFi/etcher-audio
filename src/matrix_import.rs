@@ -58,6 +58,16 @@ fn flag(v: Option<&str>) -> bool {
     matches!(v.map(str::trim), Some("1") | Some("true"))
 }
 
+/// An omitted mute keeps the Matrix default. An unreadable mute keeps audio silent.
+fn parse_mute(value: Option<&str>) -> (bool, bool) {
+    let Some(value) = value else { return (false, false) };
+    match value.trim().to_ascii_lowercase().as_str() {
+        "0" | "false" | "off" | "no" => (false, false),
+        "1" | "true" | "on" | "yes" => (true, false),
+        _ => (true, true),
+    }
+}
+
 /// Matrix's VAIO slot number, when the slot is one.
 fn vaio(slot: &str) -> Option<u32> {
     let n: u32 = slot.strip_prefix("VAIO")?.parse().ok()?;
@@ -159,13 +169,21 @@ pub fn import(xml: &str) -> Result<Imported, String> {
         if let Some(why) = trouble {
             warnings.push(format!("the gain of {from} {from_ch} to {to} {to_ch} ({db} dB) {why}"));
         }
+        let mute = p.attribute("mute");
+        let (muted, unreadable_mute) = parse_mute(mute);
+        if unreadable_mute {
+            warnings.push(format!(
+                "Matrix point {from} {from_ch} to {to} {to_ch} has an unreadable mute value {:?} and was kept muted",
+                mute.unwrap_or_default()
+            ));
+        }
         raws.push(Raw {
             from: from.to_string(),
             from_ch,
             to: to.to_string(),
             to_ch,
             gain,
-            muted: flag(get("mute")),
+            muted,
             phase: flag(get("phase")),
         });
     }
@@ -226,6 +244,39 @@ pub fn is_unmapped(device: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn imports_matrix_mute_words_and_keeps_unreadable_mutes_silent() {
+        for (attribute, expected_muted, expected_warning) in [
+            ("", false, false),
+            ("mute='0'", false, false),
+            ("mute=' FaLsE '", false, false),
+            ("mute='OFF'", false, false),
+            ("mute='No'", false, false),
+            ("mute='1'", true, false),
+            ("mute=' TrUe '", true, false),
+            ("mute='oN'", true, false),
+            ("mute='Yes'", true, false),
+            ("mute='2'", true, true),
+            ("mute='unknown'", true, true),
+            ("mute='  '", true, true),
+        ] {
+            let xml = format!(
+                "<VBAudioMatrixSettings><VBAudioMatrixGridConfiguration>
+                 <Point slotin='VAIO1' in='1' slotout='VAIO2' out='1' {attribute} />
+                 </VBAudioMatrixGridConfiguration></VBAudioMatrixSettings>"
+            );
+            let imported = import(&xml).unwrap();
+            assert_eq!(imported.graph.crosspoints[0].muted, expected_muted, "{attribute}");
+            if expected_warning {
+                assert_eq!(imported.warnings.len(), 1, "{attribute}");
+                assert!(imported.warnings[0].contains("VAIO1 1 to VAIO2 1"));
+                assert!(imported.warnings[0].contains("kept muted"));
+            } else {
+                assert!(imported.warnings.is_empty(), "{attribute}");
+            }
+        }
+    }
 
     #[test]
     fn gains_mutes_and_phase_carry_over() {
