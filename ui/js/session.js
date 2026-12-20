@@ -59,7 +59,9 @@ let sessSent = 0, sessShown = 0;
 const sessionWrites = new Set();
 let sessionFailures = 0;
 function sessionWrite(path, body) {
-  const write = api(path, body);
+  return trackSessionWrite(api(path, body));
+}
+function trackSessionWrite(write) {
   sessionWrites.add(write);
   write.then(() => sessionWrites.delete(write), () => {
     sessionFailures++;

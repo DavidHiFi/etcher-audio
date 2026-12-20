@@ -367,7 +367,8 @@ fn schedule_reconcile(s: &Arc<Shared>, inst: &Arc<Instance>) {
 /// plugin's own window survive a session save even while the window is
 /// still open. The save itself writes them via `harvest_all`.
 fn schedule_harvest(s: &Arc<Shared>, inst: &Arc<Instance>) {
-    if s.harvest_posted.swap(true, Ordering::Relaxed) {
+    let revision = s.editor_revision.load(Ordering::Acquire);
+    if revision == 0 || s.harvest_posted.swap(true, Ordering::Relaxed) {
         return;
     }
     let (s2, i2) = (Arc::clone(s), Arc::clone(inst));
@@ -382,7 +383,7 @@ fn schedule_harvest(s: &Arc<Shared>, inst: &Arc<Instance>) {
         }
         post_ui(move || {
             s2.harvest_posted.store(false, Ordering::Relaxed);
-            if !i2.edits.dirty.load(Ordering::Relaxed) {
+            if s2.editor_revision.load(Ordering::Acquire) != revision || !i2.edits.dirty.load(Ordering::Relaxed) {
                 return;
             }
             let t = i2.edits.touched.load(Ordering::Relaxed);
@@ -401,6 +402,56 @@ fn schedule_harvest(s: &Arc<Shared>, inst: &Arc<Instance>) {
     if spawned.is_err() {
         s.harvest_posted.store(false, Ordering::Relaxed);
     }
+}
+
+/// An explicit set save also includes unclosed windows on bypassed and
+/// unrouted steps. Read native state on the plug-in thread without holding
+/// any bank or editor locks. A timeout must never write to a later set.
+pub(crate) fn capture_open_editors(bank: &Bank) -> Result<(), String> {
+    let revision = bank.editor_revision();
+    let v2 = crate::vst2::live::edited_instances(revision);
+    let mut v3 = Vec::new();
+    for s in live() {
+        if s.editor_revision.load(Ordering::Acquire) == revision {
+            if let (Some(step), Some(inst)) = (&s.step, s.inst.lock().unwrap().clone()) {
+                v3.push((step.clone(), inst));
+            }
+        }
+    }
+    for ((rev, step), inst) in standalone_map().lock().unwrap().iter() {
+        if *rev == revision {
+            if let Some(inst) = inst.upgrade() {
+                v3.push((step.clone(), inst));
+            }
+        }
+    }
+    if v2.is_empty() && v3.is_empty() {
+        return Ok(());
+    }
+    let states = on_ui_timeout(8, move || {
+        let mut states = Vec::new();
+        for (step, inst) in v2 {
+            let bytes = inst.state().map_err(|e| format!("Couldn't read {}: {e}", inst.name))?;
+            states.push((step, b64(&bytes), None));
+        }
+        for (step, inst) in v3 {
+            let (st, ct) = inst.state().map_err(|e| format!("Couldn't read {}: {e}", inst.name))?;
+            states.push((step, b64(&st), Some(b64(&ct))));
+        }
+        Ok::<_, String>(states)
+    }).ok_or("A plug-in didn't respond. Close its window and try saving again.")??;
+    bank.update_editor(revision, |f| {
+        for (step, state, ctrl) in states {
+            // A deleted step has no settings to save.
+            if let Ok(effect) = step.effect_mut(f) {
+                effect.state = state;
+                if let Some(ctrl) = ctrl {
+                    effect.ctrl = ctrl;
+                }
+            }
+        }
+        Ok(())
+    })
 }
 
 /// Harvest every running plugin's current settings into the bank, the way
@@ -425,6 +476,9 @@ pub fn harvest_all(bank: &Arc<Bank>) -> usize {
         });
         let Some((st, ct)) = got else { continue };
         let r = bank.update_editor(revision, |f| {
+            if s.editor_revision.load(Ordering::Acquire) != revision {
+                return Err("the plugin window closed while saving".into());
+            }
             let e = step.effect_mut(f)?;
             e.state = st;
             e.ctrl = ct;
@@ -816,14 +870,18 @@ pub fn open_editor(bank: &Arc<Bank>, chain: &str, path: &[usize], id: Option<&st
                 let (st, ct) = (cfg.state.clone(), cfg.ctrl.clone());
                 let uid_msg = uid.clone();
                 let rate = edit_rate();
-                let loaded = on_ui_timeout(60, move || -> Result<Instance, String> {
+                let load_key = key.clone();
+                let inst = on_ui_timeout(60, move || -> Result<Arc<Instance>, String> {
+                    if let Some(inst) = standalone_inst(&load_key) {
+                        return Ok(inst);
+                    }
                     let i = Instance::load(Path::new(&info.path), &uid, rate)?;
                     apply(&i, &st, &ct)?;
                     i.start_processing()?;
-                    Ok(i)
+                    Ok(remember_standalone(load_key, Arc::new(i)))
                 })
                 .ok_or_else(|| format!("{uid_msg} is still loading after 60 s (the plugin thread may be busy with a hung plugin)"))??;
-                (Arc::new(loaded), None)
+                (inst, None)
             }
         }
     };
@@ -834,7 +892,12 @@ pub fn open_editor(bank: &Arc<Bank>, chain: &str, path: &[usize], id: Option<&st
     let open_bank = Arc::clone(bank);
     let bank = Arc::clone(bank);
     let on_close: editor::OnClose = Box::new(move |i: &Arc<Instance>| {
-        if shared.is_none() {
+        if let Some(s) = &shared {
+            if s.editor_revision.compare_exchange(revision, 0, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+                let _ = s.harvested.lock().unwrap().take();
+                i.edits.dirty.store(false, Ordering::Relaxed);
+            }
+        } else {
             forget_standalone(&key, i);
         }
         match i.state() {
@@ -858,7 +921,6 @@ pub fn open_editor(bank: &Arc<Bank>, chain: &str, path: &[usize], id: Option<&st
                 }
                 // Reconcile layout or controller changes, even while the chain is paused.
                 if let Some(s) = &shared {
-                    let _ = s.harvested.lock().unwrap().take();
                     i.refresh_metadata();
                     schedule_reconcile(s, i);
                 }
@@ -871,15 +933,27 @@ pub fn open_editor(bank: &Arc<Bank>, chain: &str, path: &[usize], id: Option<&st
         if open_bank.editor_revision() != revision {
             return Err("the effects changed before the window opened".into());
         }
+        let newly_bound = if let Some(s) = &open_shared {
+            let previous = s.editor_revision.load(Ordering::Acquire);
+            if previous != 0 && previous != revision {
+                return Err("the effects changed before the window opened".into());
+            }
+            s.editor_revision.store(revision, Ordering::Release);
+            previous == 0
+        } else {
+            false
+        };
         let inst = match standalone_key {
             Some(key) => remember_standalone(key, inst),
             None => inst,
         };
-        let opened = editor::open(inst, &title, true, on_close)?;
-        if let Some(s) = open_shared {
-            s.editor_revision.store(revision, Ordering::Release);
+        let opened = editor::open(inst, &title, true, on_close);
+        if let Some(s) = open_shared.filter(|_| newly_bound && opened.is_err()) {
+            if s.editor_revision.compare_exchange(revision, 0, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+                let _ = s.harvested.lock().unwrap().take();
+            }
         }
-        Ok(opened)
+        opened
     }) {
         Some(Ok(_)) => {}
         Some(Err(e)) => return Err(e),

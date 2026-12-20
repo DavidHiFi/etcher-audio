@@ -123,6 +123,9 @@ pub trait Host {
     fn dirs(&self) -> Dirs;
     fn session(&self) -> Session;
     fn fx(&self) -> FxFile;
+    fn prepare_save(&self) -> Result<(), String> {
+        Ok(())
+    }
     /// Put the chains into the effects library (same name replaces), then make
     /// the session the live one.
     fn apply(&self, session: Session, chains: Vec<ChainCfg>) -> Result<(), String>;
@@ -147,6 +150,10 @@ impl Host for crate::serve::App {
 
     fn fx(&self) -> FxFile {
         self.bank().snapshot()
+    }
+
+    fn prepare_save(&self) -> Result<(), String> {
+        crate::vst3::live::capture_open_editors(self.bank())
     }
 
     fn apply(&self, session: Session, chains: Vec<ChainCfg>) -> Result<(), String> {
@@ -469,6 +476,7 @@ pub fn save(h: &impl Host, b: Value) -> Out {
     } else {
         return Err(conflict(NEED_NAME));
     };
+    h.prepare_save().map_err(conflict)?;
     let (s, fx) = (h.session(), h.fx());
     let mut set = build_set(&name, &s, &fx);
     if b.get("midi").and_then(Value::as_bool).unwrap_or(false) {
@@ -602,6 +610,7 @@ pub fn first_start_from_default(d: &Dirs) -> bool {
 /// POST /app/sets/default: the current setup becomes what New starts from.
 pub fn set_default(h: &impl Host) -> Out {
     let _g = BUSY.lock().unwrap_or_else(|e| e.into_inner());
+    h.prepare_save().map_err(conflict)?;
     let d = h.dirs();
     let body = serde_json::to_string_pretty(&build_set("Default", &h.session(), &h.fx())).map_err(|e| conflict(e.to_string()))? + "\n";
     write_atomic(&d.default_set(), &body).map_err(conflict)?;
@@ -639,6 +648,7 @@ mod tests {
 
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum LoadFault {
+        EditorRead,
         Settle,
         Midi,
         StateWrite,
@@ -661,6 +671,12 @@ mod tests {
         }
         fn fx(&self) -> FxFile {
             self.fx.borrow().clone()
+        }
+        fn prepare_save(&self) -> Result<(), String> {
+            if self.load_fault.get() == Some(LoadFault::EditorRead) {
+                return Err("Couldn't read the plug-in".into());
+            }
+            Ok(())
         }
         fn apply(&self, s: Session, chains: Vec<ChainCfg>) -> Result<(), String> {
             if !chains.is_empty() {
@@ -740,6 +756,23 @@ mod tests {
         crate::fx::save(&dirs.effects_file, &fx).unwrap();
         session::save(&dirs.session_file, &s).unwrap();
         (T { dirs, session: RefCell::new(s), fx: RefCell::new(fx), midi: RefCell::new(None), load_fault: Cell::new(None) }, root)
+    }
+
+    #[test]
+    fn a_failed_editor_read_preserves_the_last_saved_file() {
+        let (h, root) = host("editor_read");
+        save(&h, json!({ "name": "Original" })).unwrap();
+        let path = load_state(&h.dirs).path.unwrap();
+        let before = std::fs::read(&path).unwrap();
+        h.session.borrow_mut().tracks[0].name = "Changed".into();
+        h.load_fault.set(Some(LoadFault::EditorRead));
+        assert!(save(&h, json!({})).is_err());
+        assert!(set_default(&h).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        h.load_fault.set(None);
+        save(&h, json!({})).unwrap();
+        assert_ne!(std::fs::read(&path).unwrap(), before);
+        done(root);
     }
 
     fn done(root: PathBuf) {

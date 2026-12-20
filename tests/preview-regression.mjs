@@ -115,10 +115,15 @@ function previewHarness() {
   assert.deepEqual(p.notices, [['B failed', 'info']]);
   assert.equal(p.playing(), 'A');
   assert.equal(p.now(), 'A', 'the earlier preview stays visible when its replacement fails');
+  const switching = p.pick(B);
+  await p.keep();
+  assert.deepEqual(p.added, [], 'Keep cannot apply the wrong settings during a switch');
+  await p.reply(SET, 'Switch failed');
+  await switching;
   const stop = p.stop();
   await p.reply(CLEAR, 'Stop failed');
   await stop;
-  assert.deepEqual(p.notices, [['B failed', 'info'], ['Stop failed', 'bad']]);
+  assert.deepEqual(p.notices, [['B failed', 'info'], ['Switch failed', 'info'], ['Stop failed', 'bad']]);
   assert.equal(p.now(), 'A', 'Stop remains available for retry');
   const retry = p.stop();
   await p.reply(CLEAR);

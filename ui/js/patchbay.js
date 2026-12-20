@@ -125,7 +125,7 @@ function pgPush(cell, g) {
     while (cell._next) {
       const { g } = cell._next; cell._next = null;
       try {
-        const j = await api('/app/patch/set', { from: row.id, to: col.kind === 'ret' ? col.id : 'device:' + col.id, level: g });
+        const j = await sessionWrite('/app/patch/set', { from: row.id, to: col.kind === 'ret' ? col.id : 'device:' + col.id, level: g });
         if (j && j.session) { sessShown = ++sessSent; SM.data = j; }
         cell._err = false;
         if (j && j.replaced) toast(`${row.name} now goes to ${devLabel(col.name)} (was ${devLabel(j.replaced)}).`, 'ok');

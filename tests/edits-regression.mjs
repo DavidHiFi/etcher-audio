@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import vm from 'node:vm';
 
-const code = ['core', 'session', 'sets', 'fx'].map(name =>
+const code = ['core', 'session', 'sets', 'fx', 'patchbay'].map(name =>
   readFileSync(new URL('../ui/js/' + name + '.js', import.meta.url), 'utf8')
 ).join('\n');
 const tick = () => new Promise(resolve => setImmediate(resolve));
@@ -13,7 +13,7 @@ function mixer() {
   const calls = [], notices = [], waits = [];
   const dummy = { dataset: {}, addEventListener() {}, classList: { toggle() {} } };
   const current = { name: 'A', path: 'A.etcher', dirty: false };
-  const state = { chains: [{ name: 'C', effects: [{ on: true, params: {} }, { on: true }] }] };
+  const state = { chains: [{ name: 'C', effects: [{ id: 'A', on: true, params: {} }, { id: 'B', on: true }] }] };
   const ctx = vm.createContext({
     window: {}, location: { search: '' }, S: { autosave: true }, META: {},
     document: { querySelector: () => dummy, addEventListener() {} },
@@ -24,8 +24,9 @@ function mixer() {
       calls.push([route, data]);
       const wait = waits.shift();
       if (route === '/app/fx/effect') {
-        const { chain, path, ...changes } = data;
-        Object.assign(state.chains[0].effects[path[0]], changes);
+        const { chain, path, step_id, ...changes } = data;
+        const effects = state.chains[0].effects;
+        Object.assign(step_id ? effects.find(e => e.id === step_id) : effects[path[0]], changes);
       }
       if (route === '/app/fx/chains') state.chains = data.chains;
       if (wait) await wait;
@@ -35,7 +36,7 @@ function mixer() {
   const run = s => vm.runInContext(s, ctx);
   run(code);
   run(`api = request; toast = msg => notices.push(msg); loadSession = loadFx = async () => {};
-    paintFxViews = () => {}; FX.data = initial; setsTake({ current });`);
+    paintPatch = paintFxViews = () => {}; FX.data = initial; setsTake({ current });`);
   return {
     calls, notices, run, state,
     routes: () => calls.map(([route]) => route),
@@ -165,4 +166,53 @@ test('a detached mix can still use Save As after a failed mixer write', async ()
   await save;
   assert.deepEqual(m.routes(), ['/app/session/save', '/app/sets', '/app/sets/save_as']);
   assert.equal(m.calls[2][1].path, 'recovered.etcher');
+});
+
+test('knob and power follow their original copy during a reorder', async () => {
+  const m = mixer(), slow = m.delay();
+  const move = m.run('saveChains(cs => cs[0].effects.reverse())');
+  await tick();
+  m.run("sendPathParam('C', [0], 'Mix', 25, 'A')");
+  const power = m.run("fxPost('/app/fx/effect', {chain: 'C', path: [0], on: false})");
+  slow.resolve();
+  await Promise.all([move, power]);
+  const [b, a] = m.state.chains[0].effects;
+  assert.equal(b.on, true);
+  assert.equal(a.on, false);
+  assert.equal(a.params.Mix, 25);
+});
+
+test('a stale delete after moving the rack cannot remove a different copy', async () => {
+  const m = mixer(), slow = m.delay();
+  const move = m.run('saveChains(cs => cs[0].effects.reverse())');
+  const remove = m.run('saveChains(cs => cs[0].effects.shift())');
+  slow.resolve();
+  await Promise.all([move, remove]);
+  assert.equal(m.state.chains[0].effects.length, 2);
+  assert.deepEqual(m.routes(), ['/app/fx/chains']);
+  assert.equal(m.notices.length, 1);
+});
+
+test('Save waits for the last Patchbay level', async () => {
+  const m = mixer(), slow = m.delay(), next = m.delay();
+  m.run("PG.m = { rows: [{id:'mic'}], cols: [{id:'cue',kind:'ret'}] }; const cell = {_r:0,_c:0}; pgPush(cell,0.5); pgPush(cell,0.7)");
+  const save = m.run('setSave(false)');
+  await tick();
+  slow.resolve();
+  await tick();
+  assert.deepEqual(m.routes(), ['/app/patch/set', '/app/patch/set']);
+  assert.equal(m.calls[1][1].level, 0.7);
+  next.resolve();
+  await save;
+  assert.equal(m.routes().at(-1), '/app/sets/save');
+});
+
+test('a named set can still be saved when its separate session folder is read-only', async () => {
+  const m = mixer(), slow = m.delay();
+  m.run('S.autosave = false');
+  const save = m.run('setSave(false)');
+  await tick();
+  slow.reject(new Error('Session folder is read-only'));
+  assert.equal(await save, true);
+  assert.deepEqual(m.routes(), ['/app/session/save', '/app/sets', '/app/sets/save']);
 });

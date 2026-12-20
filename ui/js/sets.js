@@ -90,9 +90,9 @@ async function saveCurrent(as) {
     // It can still be saved to a new file even if the session disk is full.
     try {
       const status = await api('/app/sets');
-      if (!status?.current || status.current.path) return false;
+      if (!status?.current) return false;
       setsTake(status);
-      as = true;
+      as = !status.current.path;
     } catch { return false; }
   }
   const name = (SETS.cur && SETS.cur.name) || 'Untitled';

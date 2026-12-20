@@ -3125,9 +3125,28 @@ pub fn find_effect(effects: &[fx::EffectCfg], want: &str) -> Option<Vec<usize>> 
         .or_else(|| walk(effects, &mut Vec::new(), &|e| e.label.is_empty() && (effect_title(e).eq_ignore_ascii_case(w) || e.kind.eq_ignore_ascii_case(w)), &mut { nth }))
 }
 
+/// A queued control can arrive after a rack move. Resolve the original
+/// step while the bank is locked and never fall back to another copy.
+fn step_path(effects: &[fx::EffectCfg], id: &str) -> Option<Vec<usize>> {
+    for (i, effect) in effects.iter().enumerate() {
+        if effect.id == id {
+            return Some(vec![i]);
+        }
+        if let Some(mut path) = step_path(&effect.effects, id) {
+            path.insert(0, i);
+            return Some(path);
+        }
+    }
+    None
+}
+
 /// Where the effect a request names sits: `number` (1 is the first step),
 /// `path` (from 0, one number per group level) or `effect` (its name).
 fn effect_place(c: &fx::ChainCfg, b: &Value) -> Result<Vec<usize>, String> {
+    if let Some(step) = b.get("step_id") {
+        let id = step.as_str().filter(|s| !s.is_empty()).ok_or("invalid effect ID")?;
+        return step_path(&c.effects, id).ok_or_else(|| "This effect was removed.".into());
+    }
     if let Some(n) = b["number"].as_u64() {
         let i = (n as usize).checked_sub(1).filter(|i| *i < c.effects.len()).ok_or_else(|| format!("\"{}\" has {} effects", c.name, c.effects.len()))?;
         return Ok(vec![i]);
@@ -3948,6 +3967,24 @@ fn open(_app: &App, b: Value) -> Out {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_queued_control_follows_the_step_into_a_group_or_stops_when_deleted() {
+        use crate::fx::{seed, EffectCfg};
+        let mut chain = seed().chains.remove(0);
+        let mut first = EffectCfg::new("delay", true, "", &[]);
+        first.id = "first".into();
+        let mut second = first.clone();
+        second.id = "second".into();
+        let mut rack = EffectCfg::new("group", true, "", &[]);
+        rack.effects = vec![first];
+        chain.effects = vec![second, rack];
+        let edit = serde_json::json!({"step_id": "first", "path": [0]});
+        assert_eq!(super::effect_place(&chain, &edit).unwrap(), vec![1, 0]);
+        chain.effects.pop();
+        assert!(super::effect_place(&chain, &edit).is_err());
+        assert_eq!(super::effect_place(&chain, &serde_json::json!({"number": 1})).unwrap(), vec![0]);
+    }
+
     #[test]
     fn play_sig_names_each_playing_slot_and_ignores_position() {
         use crate::session::StripLive;

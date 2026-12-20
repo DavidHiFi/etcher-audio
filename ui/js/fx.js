@@ -38,6 +38,9 @@ function flushFx() {
   return FX.saveQ;
 }
 function fxPost(path, body, ok, onError) {
+  if (path === '/app/fx/effect' && !body.step_id) {
+    body.step_id = effAt(body.chain, body.path || [body.number - 1])?.id;
+  }
   flushFx();
   return queueFx(() => writeFx(path, body, ok, onError));
 }
@@ -62,9 +65,18 @@ const chainsCopy = () => JSON.parse(JSON.stringify(FX.data.chains));
 // so an older answer never pulls the control back under the pointer.
 let fxSent = 0;
 function fxTake(j, n) { if (n === fxSent) { FX.data = j; FX.at = Date.now(); } }
+function sameSteps(a, b) {
+  return a.length === b.length && a.every((step, i) =>
+    step.id === b[i].id && sameSteps(step.effects || [], b[i].effects || []));
+}
 function saveChains(fn, ok) {
+  const original = FX.data.chains;
   flushFx();
   return queueFx(() => {
+    if (original !== FX.data.chains && original.some(c => {
+      const current = FX.data.chains.find(x => x.name === c.name);
+      return !current || !sameSteps(c.effects, current.effects);
+    })) throw new Error('The rack changed. Try that edit again.');
     const chains = chainsCopy();
     if (fn(chains) === false) return null;
     return writeFx('/app/fx/chains', { chains }, ok);
@@ -544,7 +556,7 @@ function plugBody(x, chain, path) {
 // file command ends the group, so later moves never jump ahead of it.
 const queuedParams = new Map();
 function writeParameter(body, macro) {
-  const key = JSON.stringify([body.chain, body.path, Object.keys(body.params || {})]);
+  const key = JSON.stringify([body.chain, body.step_id || body.path, Object.keys(body.params || {})]);
   const waiting = queuedParams.get(key);
   if (waiting) { Object.assign(waiting, body); return; }
   queuedParams.set(key, body);
@@ -557,12 +569,12 @@ function writeParameter(body, macro) {
     return j;
   });
 }
-const sendPathParam = throttleBy((chain, path, id) => JSON.stringify([chain, path, id]), (chain, path, id, value) => {
-  writeParameter({ chain, path, params: { [id]: value } }, /^macro\d$/.test(id));
+const sendPathParam = throttleBy((chain, path, id, value, step) => JSON.stringify([chain, step || path, id]), (chain, path, id, value, step) => {
+  writeParameter({ chain, path, step_id: step, params: { [id]: value } }, /^macro\d$/.test(id));
 }, 90);
 // A compressor/gate sidechain pick rides beside the params, through the same route.
-const sendScPath = throttleBy((chain, path) => JSON.stringify([chain, path]), (chain, path, sc_src, sc_post) => {
-  writeParameter({ chain, path, sc_src, sc_post });
+const sendScPath = throttleBy((chain, path, src, post, step) => JSON.stringify([chain, step || path]), (chain, path, sc_src, sc_post, step) => {
+  writeParameter({ chain, path, step_id: step, sc_src, sc_post });
 }, 90);
 const SC_HELP = 'Pick your voice; the game ducks under it. Post-fader = after fader. Before effects = at the door.';
 function scStrips() {
@@ -590,7 +602,8 @@ function scStripName(id) {
 // effect listens to itself).
 function scRow(e, chain, path, mini) {
   let src = e.sc_src || '', post = e.sc_post !== false;
-  const save = () => sendScPath(chain, path, src, post);
+  const stepId = effAt(chain, path)?.id;
+  const save = () => sendScPath(chain, path, src, post, stepId);
   const opts = scStrips();
   if (src && !opts.some(o => o.value === src)) opts.splice(1, 0, { value: src, label: scStripName(src) });
   const sel = Select({ options: opts, value: src, onChange: v => { src = v; paint(); save(); } });
@@ -662,7 +675,8 @@ function miniParam(x, pm, chain, path) {
       else if (bar) { row.setAttribute('aria-valuemin', String(pm.min)); row.setAttribute('aria-valuemax', String(pm.max)); row.setAttribute('aria-valuenow', String(v)); }
     }
   };
-  const set = t => { v = pm.kind === 'pick' || pm.kind === 'switch' ? t : clamp(+snap(t).toFixed(4), pm.min, pm.max); show(); sendPathParam(chain, path, pm.id, pm.macro != null ? v / 100 : v); };
+  const stepId = effAt(chain, path)?.id;
+  const set = t => { v = pm.kind === 'pick' || pm.kind === 'switch' ? t : clamp(+snap(t).toFixed(4), pm.min, pm.max); show(); sendPathParam(chain, path, pm.id, pm.macro != null ? v / 100 : v, stepId); };
   const fromFrac = f => isLog(pm) ? fromPos(pm, clamp(f) * 1000) : pm.min + clamp(f) * (pm.max - pm.min);
   row.dataset.tip = pm.kind === 'switch' ? `${pm.label}: click to switch` : pm.kind === 'pick' ? `${pm.label}: click for the next choice` : `${pm.label}: drag up or down (Shift for fine) or scroll to change, double-click for the default, click the number to type`;
   if (pm.help) row.dataset.tip += ' ' + pm.help;
@@ -1051,7 +1065,10 @@ document.addEventListener('keydown', e => {
   if (!e.ctrlKey && (e.key === 's' || e.key === 'S' || e.key === 'c' || e.key === 'C' || e.key === '0')) { e.preventDefault(); e.stopPropagation(); }
 }, true);
 // Strips name their chain, so renaming or deleting one updates the mixer too.
-async function retargetRoutes(from, to) {
+function retargetRoutes(from, to) {
+  return trackSessionWrite(moveRoutes(from, to));
+}
+async function moveRoutes(from, to) {
   const s = (await api('/app/session')).session;
   let n = 0;
   for (const x of [...s.tracks, ...s.returns, ...(s.groups || []), { ...s.master, id: 'master' }]) {

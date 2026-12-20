@@ -54,6 +54,25 @@ fn remember_standalone(step: EditorKey, inst: &Arc<Instance>) {
     editors.push((step, Arc::downgrade(inst)));
 }
 
+pub(crate) fn edited_instances(revision: u64) -> Vec<(PluginStep, Arc<Instance>)> {
+    let mut open = Vec::new();
+    for s in live() {
+        if s.editor_revision.load(Ordering::Acquire) == revision {
+            if let (Some(step), Some(inst)) = (&s.step, s.inst.lock().unwrap().clone()) {
+                open.push((step.clone(), inst));
+            }
+        }
+    }
+    for ((rev, step), inst) in EDIT_ONLY.lock().unwrap().iter() {
+        if *rev == revision {
+            if let Some(inst) = inst.upgrade() {
+                open.push((step.clone(), inst));
+            }
+        }
+    }
+    open
+}
+
 /// What the audio side, the plugin thread and the API share about one plugin.
 pub struct Shared {
     pub uid: String,
@@ -468,15 +487,13 @@ pub(crate) fn open_editor(bank: &Arc<Bank>, chain: &str, cfg: &EffectCfg, revisi
     let open_bank = Arc::clone(bank);
     let bank = Arc::clone(bank);
     let on_close: editor::OnClose = Box::new(move |i: &Arc<Instance>| {
-        if shared.is_none() {
+        if let Some(s) = &shared {
+            let _ = s.editor_revision.compare_exchange(revision, 0, Ordering::AcqRel, Ordering::Acquire);
+            // The window may have changed the plugin's channel counts.
+            i.host().io_dirty.store(true, Ordering::Relaxed);
+        } else {
             let closed = Arc::downgrade(i);
             EDIT_ONLY.lock().unwrap().retain(|(_, inst)| !inst.ptr_eq(&closed));
-        }
-        // The window session may have changed the plugin's channel counts
-        // with or without a word: have the runner re-check before its next
-        // call (it rebuilds only if the counts really moved).
-        if shared.is_some() {
-            i.host().io_dirty.store(true, Ordering::Relaxed);
         }
         match i.state() {
             Ok(bytes) => {
@@ -504,16 +521,22 @@ pub(crate) fn open_editor(bank: &Arc<Bank>, chain: &str, cfg: &EffectCfg, revisi
         if open_bank.editor_revision() != revision {
             return Err("the effects changed before the window opened".into());
         }
-        if let Some(s) = &open_shared {
+        let newly_bound = if let Some(s) = &open_shared {
             let previous = s.editor_revision.load(Ordering::Acquire);
             if previous != 0 && previous != revision {
                 return Err("the effects changed before the window opened".into());
             }
             s.editor_revision.store(revision, Ordering::Release);
-        }
+            previous == 0
+        } else {
+            false
+        };
         let inst = if used_running { inst } else { standalone_inst(&key).unwrap_or(inst) };
-        let opened = editor::open(inst, &title, true, on_close)?;
-        Ok(opened)
+        let opened = editor::open(inst, &title, true, on_close);
+        if let Some(s) = open_shared.filter(|_| newly_bound && opened.is_err()) {
+            let _ = s.editor_revision.compare_exchange(revision, 0, Ordering::AcqRel, Ordering::Acquire);
+        }
+        opened
     }) {
         Some(Ok(_)) => {}
         Some(Err(e)) => return Err(e),

@@ -232,7 +232,7 @@ function pvSync() {
   if (PLV.now && !PLV.busy && (SM.sel !== PLV.now.sid || !stripOf(PLV.now.sid) || !SM.data.running || !S.cue_device)) pvStop();
 }
 async function pvKeep() {
-  const p = PLV.now; if (!p || PLV.busy) return;
+  const p = PLV.now, seq = PLV.seq; if (!p || PLV.busy || PLV.write) return;
   PLV.busy = true; paintPv();
   try {
     const it = { ...p.it, add: { ...p.it.add } };
@@ -242,7 +242,7 @@ async function pvKeep() {
       if (j && j.preview && j.state) { it.add.state = j.state; if (j.ctrl) it.add.ctrl = j.ctrl; }
       else toast(`Couldn't carry over the settings you changed. ${it.name} starts fresh.`, 'info');
     }
-    if (p !== PLV.now) return;
+    if (p !== PLV.now || seq !== PLV.seq) return;
     await pvStop();
     if (PLV.active) return;
     await addFx(it, p.sid);
