@@ -1,9 +1,10 @@
 'use strict';
 // Knob, send bar and fader.
 function editLevelKey(e, edit) {
+  if (e.ctrlKey || e.altKey || e.metaKey) return;
   if (e.key === 'Enter' || e.key === 'F2') {
     e.preventDefault(); edit();
-  } else if (!e.ctrlKey && !e.altKey && !e.metaKey && /^[0-9.,+-]$/.test(e.key)) {
+  } else if (/^[0-9.,+-]$/.test(e.key)) {
     e.preventDefault(); edit(e.key);
   }
 }

@@ -290,7 +290,8 @@ pub fn own_state(action: &str, s: &Value, d: &Data, nav: &Nav) -> Option<u8> {
             let fx = d.fx.as_ref()?;
             let e = fx.find(st(s, "chain"), st(s, "effect"))?;
             let param = st(s, "param");
-            // A plugin's own setting (Tape Stop's "Play") works as a switch.
+            // Custom artwork has only two states. Keep showing the saved
+            // Play switch independently of the user's separate bypass key.
             let is_switch = e.kind == "plugin" || fx.kinds.get(&e.kind).and_then(|k| k.params.iter().find(|p| p.id == param)).is_some_and(|m| m.kind == "switch");
             if is_switch { st01(fx.param(e, param).unwrap_or(0.0) >= 0.5 && (e.on || e.tape_stop_play(param))) } else { Some(0) }
         }
@@ -473,7 +474,7 @@ fn render_live(action: &str, s: &Value, d: &Data, nav: &Nav) -> Face {
             if eff.is_empty() || param.is_empty() {
                 return blank("setting", "Pick a setting");
             }
-            let Some(e) = fx.find(chain, eff) else { return blank("setting", "Not found") };
+            let Some((e, racks_on)) = fx.find_with_rack(chain, eff) else { return blank("setting", "Not found") };
             let meta = fx.kinds.get(&e.kind).and_then(|k| k.params.iter().find(|p| p.id == param));
             let v = fx.param(e, param).unwrap_or(0.0);
             let down = st(s, "value").starts_with('-');
@@ -493,7 +494,7 @@ fn render_live(action: &str, s: &Value, d: &Data, nav: &Nav) -> Face {
             };
             if e.kind == "plugin" || meta.is_some_and(|m| m.kind == "switch") {
                 let momentary = matches!(param, "clear" | "undo");
-                let bypassed = tape && (!e.on || fx.bypass);
+                let bypassed = tape && (!e.on || !racks_on || fx.bypass);
                 let on = v >= 0.5 && !momentary && e.on && !bypassed;
                 Face {
                     glyph: g,
@@ -1068,7 +1069,7 @@ mod tests {
             "bypass": true,
             "chains": [{"name": "c", "effects": [
                 {"kind": "group", "label": "Outer", "effects": [
-                    {"kind": "group", "label": "Inner", "effects": [
+                    {"kind": "group", "label": "Inner", "on": true, "effects": [
                         {"kind": "plugin", "name": "kHs Tape Stop", "label": "Tape", "on": false,
                          "params": {"Play": 1}}
                     ]}
@@ -1082,17 +1083,23 @@ mod tests {
             key["name"] = json!("My tape");
             assert_eq!(render("setting", &key, &d, &nav).label, "My tape");
         }
-        let bypassed = render("setting", &s, &d, &nav);
+        let key = json!({"chain": "c", "effect": "Tape", "param": "Play"});
+        let bypassed = render("setting", &key, &d, &nav);
         assert!(bypassed.dim);
         assert_ne!(bypassed.glyph_color, gfx::GREEN);
         d.fx.as_mut().unwrap().bypass = false;
-        assert!(render("setting", &s, &d, &nav).dim);
+        assert!(render("setting", &key, &d, &nav).dim);
         d.fx.as_mut().unwrap().chains[0].effects[0].kids[0].kids[0].on = true;
-        let playing = render("setting", &s, &d, &nav);
+        assert!(render("setting", &key, &d, &nav).dim, "outer rack off");
+        d.fx.as_mut().unwrap().chains[0].effects[0].on = true;
+        d.fx.as_mut().unwrap().chains[0].effects[0].kids[0].on = false;
+        assert!(render("setting", &key, &d, &nav).dim, "inner rack off");
+        d.fx.as_mut().unwrap().chains[0].effects[0].kids[0].on = true;
+        let playing = render("setting", &key, &d, &nav);
         assert!(!playing.dim);
         assert_eq!(playing.glyph_color, gfx::GREEN);
         d.fx.as_mut().unwrap().bypass = true;
-        assert!(render("setting", &s, &d, &nav).dim);
+        assert!(render("setting", &key, &d, &nav).dim);
         d.fx.as_mut().unwrap().chains[0].effects[0].kids[0].kids[0].on = false;
         assert!(mode("setting", &s) == Mode::Hold);
         assert_eq!(own_state("setting", &s, &d, &nav), Some(0));

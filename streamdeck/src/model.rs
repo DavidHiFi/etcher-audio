@@ -292,6 +292,11 @@ impl Fx {
     /// The first effect called `want` in a chain, groups opened up. Mirrors
     /// the way Etcher itself looks an effect up, " #2" and all.
     pub fn find(&self, chain: &str, want: &str) -> Option<&Eff> {
+        self.find_with_rack(chain, want).map(|(effect, _)| effect)
+    }
+
+    /// Return the effect and whether all its enclosing racks are on.
+    pub fn find_with_rack(&self, chain: &str, want: &str) -> Option<(&Eff, bool)> {
         let c = self.chain(chain)?;
         let w = want.trim();
         let (w, nth) = match w.rsplit_once('#') {
@@ -299,12 +304,12 @@ impl Fx {
             _ => (w, 1usize),
         };
         let mut left = nth;
-        let first = walk(&c.effects, &|e| e.label.eq_ignore_ascii_case(w), &mut left);
+        let first = walk(&c.effects, &|e| e.label.eq_ignore_ascii_case(w), &mut left, true);
         if first.is_some() {
             return first;
         }
         let mut left = nth;
-        walk(&c.effects, &|e| e.label.is_empty() && (self.title(e).eq_ignore_ascii_case(w) || e.kind.eq_ignore_ascii_case(w)), &mut left)
+        walk(&c.effects, &|e| e.label.is_empty() && (self.title(e).eq_ignore_ascii_case(w) || e.kind.eq_ignore_ascii_case(w)), &mut left, true)
     }
 
     /// A setting's value now: what the effect holds, or the default.
@@ -339,15 +344,15 @@ impl Fx {
     }
 }
 
-fn walk<'a>(es: &'a [Eff], hit: &dyn Fn(&Eff) -> bool, left: &mut usize) -> Option<&'a Eff> {
+fn walk<'a>(es: &'a [Eff], hit: &dyn Fn(&Eff) -> bool, left: &mut usize, racks_on: bool) -> Option<(&'a Eff, bool)> {
     for e in es {
         if hit(e) {
             if *left <= 1 {
-                return Some(e);
+                return Some((e, racks_on));
             }
             *left -= 1;
         }
-        if let Some(k) = walk(&e.kids, hit, left) {
+        if let Some(k) = walk(&e.kids, hit, left, racks_on && e.on) {
             return Some(k);
         }
     }

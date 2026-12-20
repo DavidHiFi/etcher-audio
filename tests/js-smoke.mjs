@@ -294,6 +294,8 @@ try {
       press(control._ed, 'Escape');
     }
     eq(`${name} cancels without changing the send`, levels, [0]);
+    ok(`${name} leaves Ctrl+Enter to Stop Clip`, !press(control, 'Enter', { ctrlKey: true }) && !control._ed);
+    ok(`${name} leaves Alt+F2 to other shortcuts`, !press(control, 'F2', { altKey: true }) && !control._ed);
   }
 } catch (e) { ok(`send controls handle keyboard editing (${e.message})`, false); }
 
