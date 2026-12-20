@@ -339,6 +339,27 @@ try {
   eq('meterHold unknown falls back', x.meterHold(), 1500);
 } catch (e) { ok(`meters.js loads and runs (${e.message})`, false); }
 
+section('meters.js popup visibility');
+{
+  const sandbox = makeSandbox();
+  const listeners = {};
+  const calls = [];
+  Object.assign(sandbox, {
+    POPUP: true, BUBBLE: false, PV: { kind: '' },
+    EventSource: class { constructor() { calls.push('stream'); } },
+    requestAnimationFrame: () => calls.push('draw'),
+  });
+  sandbox.document.addEventListener = (name, fn) => { listeners[name] = fn; };
+  const ctx = vm.createContext(sandbox);
+  for (const file of ['meters.js', 'state.js']) {
+    vm.runInContext(readFileSync(join(ROOT, 'ui/js', file), 'utf8'), ctx, { filename: file });
+  }
+  sandbox.window.__etcherHidden(true);
+  sandbox.window.__etcherHidden(false);
+  listeners.visibilitychange();
+  eq('popup visibility changes skip meter streams and drawing', calls, []);
+}
+
 section('state.js sNum / lookKey');
 try {
   const { x, sandbox } = load('ui/js/state.js', ['sNum', 'lookKey']);
@@ -366,6 +387,40 @@ try {
   eq('brTabOf(anything else)', x.brTabOf('presets'), 'plugins');
   eq('brTabOf("")', x.brTabOf(''), 'plugins');
 } catch (e) { ok(`panels.js loads and runs (${e.message})`, false); }
+
+section('init.js window polling');
+for (const mode of ['main', 'popup', 'bubble']) {
+  const sandbox = makeSandbox();
+  const timers = new Map();
+  const calls = [];
+  Object.assign(sandbox, {
+    POPUP: mode === 'popup', BUBBLE: mode === 'bubble', V: { hidden: false },
+    SM: { tab: 'clip' }, sNum: (_key, fallback) => fallback,
+    setTimeout: (step, ms) => timers.set(ms, step),
+    api: () => new Promise(() => {}), h: () => ({}), tick() {}, pvInit() {},
+    meterKick: () => calls.push('draw'), meterLine: () => calls.push('stream'),
+    setsLoad: () => calls.push('sets'), clipMark: () => calls.push('clip'),
+  });
+  load('ui/js/init.js', [], '', sandbox);
+  if (mode !== 'main') {
+    eq(`${mode} skips mixer startup`, calls, []);
+    eq(`${mode} skips Sets and Clip timers`, [...timers.keys()], mode === 'popup' ? [150] : []);
+    continue;
+  }
+  eq('main starts meters and loads Sets', calls, ['draw', 'stream', 'sets']);
+  const poll = () => { timers.get(3000)(); timers.get(800)(); };
+  calls.length = 0;
+  sandbox.V.hidden = true;
+  poll();
+  eq('native-hidden main skips Sets and Clip work', calls, []);
+  sandbox.V.hidden = false;
+  sandbox.document.hidden = true;
+  poll();
+  eq('document-hidden main skips Sets and Clip work', calls, []);
+  sandbox.document.hidden = false;
+  poll();
+  eq('visible main resumes Sets and Clip work', calls, ['sets', 'clip']);
+}
 
 // ------------------------------------------------------------------ verdict
 console.log(`js-smoke: ${pass} passed, ${fail} failed`);

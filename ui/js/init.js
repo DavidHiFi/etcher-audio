@@ -45,11 +45,14 @@ function everyMs(k, d, lo, hi, fn) {
   const step = () => { fn(); setTimeout(step, sNum(k, d, lo, hi)); };
   setTimeout(step, sNum(k, d, lo, hi));
 }
-everyMs('page_tick_ms', 150, 50, 1000, tick);
-meterKick();
-meterLine();
-if (!POPUP && !BUBBLE) { setsLoad(); everyMs('sets_poll_ms', 3000, 500, 30000, () => { if (!document.hidden) setsLoad(); }); }
-everyMs('clip_poll_ms', 800, 200, 10000, () => { if (SM.tab === 'clip' && !document.hidden) clipMark(); });
+if (!BUBBLE) everyMs('page_tick_ms', 150, 50, 1000, tick);
+if (!POPUP && !BUBBLE) {
+  meterKick();
+  meterLine();
+  setsLoad();
+  everyMs('sets_poll_ms', 3000, 500, 30000, () => { if (!V.hidden && !document.hidden) setsLoad(); });
+  everyMs('clip_poll_ms', 800, 200, 10000, () => { if (SM.tab === 'clip' && !V.hidden && !document.hidden) clipMark(); });
+}
 (async function start() {
   // Bubbles and pop-ups register at once, before the settings read: neither
   // needs S (bubbles carry their look per message, pop-ups re-sync on

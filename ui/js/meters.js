@@ -10,7 +10,7 @@ const HOLD_FALL = 0.3;
 const meterFall = () => ({ slow: 0.45, fast: 1.8 })[S && S.meter_fall] || 0.9;
 const meterHold = () => ({ off: 0, long: 3000, always: Infinity })[S && S.meter_hold] ?? 1500;
 function meterLine() {
-  if (BUBBLE) return;
+  if (POPUP || BUBBLE) return;
   const off = V.hidden || document.hidden;
   if (off && MT.es) { MT.es.close(); MT.es = null; MT.live = false; }
   if (off || MT.es || typeof EventSource === 'undefined') return;
@@ -128,6 +128,7 @@ function vmDraw(cv, st) {
   ctx.globalAlpha = 0.95; ctx.fillStyle = c.zero; ctx.fillRect(0, y0, W, line); ctx.globalAlpha = 1;
 }
 function meterKick() {
+  if (POPUP || BUBBLE) return;
   if (!MT.raf && !V.hidden && !document.hidden) MT.raf = requestAnimationFrame(meterFrame);
 }
 // Readings arrive about 30 times a second, so the meters draw at that pace. Asking for

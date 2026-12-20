@@ -10,6 +10,7 @@ const sandbox = vm.createContext({
   document: { hidden: false },
   V: { hidden: false },
   BUBBLE: false,
+  POPUP: false,
   EventSource: class { close() {} },
   Set: class extends Set {
     constructor() {
@@ -72,3 +73,66 @@ stream.onerror();
 assert.equal(run('MT.live'), true, 'a replaced stream cannot disconnect its successor');
 assert.equal(run('MT.d.strip0.t[0]'), 0.9);
 console.log('Meter regression passed (60 strips, 300 live updates, removal, fallback, stale poll and replaced streams).');
+
+const visibilityListeners = [];
+const arrangementRequests = [];
+const arrangementTimers = new Map();
+const arrangementFrames = new Map();
+let nextId = 0;
+let paints = 0;
+const arrangement = vm.createContext({
+  window: { addEventListener() {} },
+  document: { hidden: true, addEventListener: (event, fn) => {
+    if (event === 'visibilitychange') visibilityListeners.push(fn);
+  } },
+  SM: { tab: 'session' },
+  BUBBLE: true,
+  lsGet: () => null,
+  api: path => {
+    assert.equal(path, '/app/arr/live');
+    return new Promise(resolve => arrangementRequests.push(resolve));
+  },
+  performance: { now: () => 0 },
+  meterLine() {},
+  meterKick() {},
+  $: () => ({ setAttribute() { paints++; }, classList: { toggle() {} } }),
+  setTimeout: (fn, delay) => { arrangementTimers.set(++nextId, { fn, delay }); return nextId; },
+  clearTimeout: id => arrangementTimers.delete(id),
+  requestAnimationFrame: fn => { arrangementFrames.set(++nextId, fn); return nextId; },
+  cancelAnimationFrame: id => arrangementFrames.delete(id),
+});
+for (const file of ['state.js', 'arrange.js']) {
+  vm.runInContext(readFileSync(new URL('../ui/js/' + file, import.meta.url), 'utf8'), arrangement);
+}
+const arrange = script => vm.runInContext(script, arrangement);
+const playing = { arr: { playing: true } };
+arrange('SM.tab = "arr"; arrPoll()');
+assert.equal(arrangementRequests.length, 0, 'starting hidden leaves the playhead paused');
+arrangement.document.hidden = false;
+for (const listener of visibilityListeners) listener();
+assert.equal(arrangementRequests.length, 1, 'first show resumes a hidden start');
+arrange('window.__etcherHidden(true); arrPoll()');
+assert.equal(arrangementRequests.length, 1, 'native hide blocks new requests');
+arrange('window.__etcherHidden(false); window.__etcherHidden(false); arrPoll()');
+assert.equal(arrangementRequests.length, 1, 'resume coalesces with a pending poll');
+arrangementRequests[0](playing);
+await new Promise(resolve => setImmediate(resolve));
+assert.equal(paints, 0, 'a response from before the hide cannot paint after resume');
+assert.equal(arrangementFrames.size, 0);
+assert.equal(arrangementTimers.size, 1);
+const [resumeTimer] = arrangementTimers.values();
+assert.equal(resumeTimer.delay, 0);
+const resumePoll = resumeTimer.fn();
+arrangementRequests[1](playing);
+await resumePoll;
+assert.equal(arrangementFrames.size, 1);
+assert.equal(arrangementTimers.size, 1);
+arrangement.document.hidden = true;
+for (const listener of visibilityListeners) listener();
+assert.equal(arrangementFrames.size, 0, 'browser hide cancels the playhead frame');
+assert.equal(arrangementTimers.size, 0, 'browser hide cancels the poll timer');
+arrangement.document.hidden = false;
+for (const listener of visibilityListeners) listener();
+arrange('window.__etcherHidden(false)');
+assert.equal(arrangementRequests.length, 3, 'browser and native resume start one request');
+console.log('Arrangement regression passed (native and browser visibility, stale response, single resume).');

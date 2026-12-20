@@ -13,6 +13,7 @@ const AR = {
   tempo: 120, at: 0, running: false,
   peaks: new Map(), // file -> peaks (or a promise while loading)
   sig: '', built: false, timer: 0, raf: 0, drag: null,
+  polling: false, paused: V.hidden || document.hidden, visibilityEpoch: 0,
 };
 const ARR_LANE = 58, ARR_AUTO = 46, ARR_HEAD = 176, ARR_MIN_PPB = 3, ARR_MAX_PPB = 160, ARR_BAR = 4;
 const SNAPS = [[0, 'Off'], [0.25, '1/16'], [0.5, '1/8'], [1, '1 beat'], [2, '1/2 bar'], [4, '1 bar'], [8, '2 bars']];
@@ -313,19 +314,24 @@ function arrHeadPaint() {
     if (x < sc.scrollLeft || x > sc.scrollLeft + w - 40) sc.scrollLeft = Math.max(0, x - 40);
   }
 }
+function arrActive() { return SM.tab === 'arr' && !V.hidden && !document.hidden; }
 function arrFrame() {
   AR.raf = 0;
-  if (SM.tab !== 'arr' || document.hidden) return;
+  if (!arrActive()) return;
   arrHeadPaint();
   if (AR.live.playing) AR.raf = requestAnimationFrame(arrFrame);
 }
 
 /* ---- the engine: poll the playhead only while this view shows */
 async function arrPoll() {
+  if (!arrActive() || AR.polling) return;
   clearTimeout(AR.timer);
-  if (SM.tab !== 'arr') return;
+  AR.timer = 0;
+  AR.polling = true;
+  const epoch = AR.visibilityEpoch;
   try {
     const j = await api('/app/arr/live');
+    if (!arrActive() || epoch !== AR.visibilityEpoch) return;
     AR.live = j.arr || AR.live; AR.tempo = j.tempo || 120; AR.running = !!j.running; AR.at = performance.now();
     const play = $('#arrPlay');
     play.setAttribute('aria-pressed', String(!!AR.live.playing)); play.classList.toggle('on', !!AR.live.playing);
@@ -334,7 +340,10 @@ async function arrPoll() {
     if (AR.live.playing && !AR.raf) AR.raf = requestAnimationFrame(arrFrame);
     if (!AR.live.playing) arrHeadPaint();
   } catch (e) { /* the next poll tries again */ }
-  if (SM.tab === 'arr') AR.timer = setTimeout(arrPoll, document.hidden ? 2000 : AR.live.playing ? 250 : 600);
+  finally {
+    AR.polling = false;
+    if (arrActive()) AR.timer = setTimeout(arrPoll, epoch !== AR.visibilityEpoch ? 0 : AR.live.playing ? 250 : 600);
+  }
 }
 async function arrTransport(what, beat) {
   // With the mixer off the marker lives here; Play turns the mixer on and starts from it.
@@ -355,7 +364,18 @@ function arrEnter() {
   arrPaint(true);
   arrPoll();
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden && SM.tab === 'arr') arrPoll(); });
+function arrVisibility() {
+  const paused = V.hidden || document.hidden;
+  if (paused === AR.paused) return;
+  AR.paused = paused;
+  AR.visibilityEpoch++;
+  if (!paused) { arrPoll(); return; }
+  clearTimeout(AR.timer);
+  cancelAnimationFrame(AR.raf);
+  AR.timer = 0;
+  AR.raf = 0;
+}
+document.addEventListener('visibilitychange', arrVisibility);
 
 /* ---- zoom keeps the beat under the pointer (or the playhead) still */
 function arrZoom(f, px) {

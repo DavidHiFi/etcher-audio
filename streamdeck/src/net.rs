@@ -113,6 +113,8 @@ pub struct WsWriter {
 
 pub struct WsReader {
     r: BufReader<TcpStream>,
+    // A Ping can arrive between a key event's first and last frame.
+    partial: Vec<u8>,
 }
 
 pub enum Frame {
@@ -141,7 +143,7 @@ pub fn ws_connect(port: u16) -> Result<(WsWriter, WsReader), String> {
             break;
         }
     }
-    Ok((WsWriter { s, n: 0x9E37_79B9 }, WsReader { r }))
+    Ok((WsWriter { s, n: 0x9E37_79B9 }, WsReader { r, partial: Vec::new() }))
 }
 
 impl WsWriter {
@@ -178,7 +180,6 @@ impl WsWriter {
 impl WsReader {
     /// The next message. Blocks until one arrives.
     pub fn next(&mut self) -> Result<Frame, String> {
-        let mut whole: Vec<u8> = Vec::new();
         loop {
             let mut h = [0u8; 2];
             self.r.read_exact(&mut h).map_err(|e| e.to_string())?;
@@ -205,13 +206,20 @@ impl WsReader {
             }
             match op {
                 8 => return Ok(Frame::Close),
-                9 => return Ok(Frame::Ping(p)),
+                9 if fin && len <= 125 => return Ok(Frame::Ping(p)),
+                9 => return Err("invalid Stream Deck ping".into()),
                 10 => continue,
                 _ => {
-                    whole.extend_from_slice(&p);
-                    if fin {
-                        return Ok(Frame::Text(String::from_utf8_lossy(&whole).into_owned()));
+                    if !fin {
+                        self.partial.extend_from_slice(&p);
+                        continue;
                     }
+                    if !self.partial.is_empty() {
+                        self.partial.extend_from_slice(&p);
+                        p = std::mem::take(&mut self.partial);
+                    }
+                    let text = String::from_utf8(p).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
+                    return Ok(Frame::Text(text));
                 }
             }
         }

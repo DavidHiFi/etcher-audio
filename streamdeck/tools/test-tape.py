@@ -96,6 +96,10 @@ class Deck:
                     break
                 if opcode == 1:
                     self.events.put(json.loads(body))
+                elif opcode == 10:
+                    if not mask or not first & 0x80:
+                        raise ValueError("Expected a masked, complete Pong")
+                    self.events.put({"event": "pong", "payload": body})
         except (ValueError, OSError, struct.error) as error:
             self.events.put(error)
 
@@ -107,12 +111,19 @@ class Deck:
         self.reader.join(TIMEOUT)
         self.stream.close()
 
-    def send(self, message):
+    def send(self, message, *, split=False):
         body = json.dumps(message).encode()
-        header = bytes((0x81, len(body))) if len(body) < 126 else b"\x81\x7e" + struct.pack("!H", len(body))
+        opcode = 0x81
+        if split:
+            # A heartbeat between fragments must not swallow the release.
+            prefix, body = body[:10], body[10:]
+            self.sock.sendall(bytes((0x01, len(prefix))) + prefix + b"\x89\x00")
+            assert self.wait("pong")["payload"] == b""
+            opcode = 0x80
+        header = bytes((opcode, len(body))) if len(body) < 126 else bytes((opcode, 126)) + struct.pack("!H", len(body))
         self.sock.sendall(header + body)
 
-    def key(self, event, context):
+    def key(self, event, context, *, split=False):
         action, settings, state = self.own[context]
         self.send({
             "event": event,
@@ -122,7 +133,7 @@ class Deck:
             "payload": {"settings": settings, "coordinates": {"column": 0, "row": 0},
                         "state": state, "userDesiredState": 1 - state,
                         "isInMultiAction": False, "controller": "Keypad"},
-        })
+        }, split=split)
 
     def wait(self, event, context=None):
         while True:
@@ -148,11 +159,14 @@ class Deck:
 
 def verify(deck, http):
     assert deck.wait("registerPlugin")["uuid"] == UUID
+    heartbeat = b"etcher-probe\x00\xff"
+    deck.sock.sendall(bytes((0x89, len(heartbeat))) + heartbeat)
+    assert deck.wait("pong")["payload"] == heartbeat
     deck.send({"event": "deviceDidConnect", "device": DEVICE,
                "deviceInfo": {"type": 0, "size": {"columns": 5, "rows": 3}, "name": "Fixture"}})
 
     def press(event, context, update, state):
-        deck.key(event, context)
+        deck.key(event, context, split=event == "keyUp" and context == "setting-hold")
         try:
             actual = http.posts.get(timeout=TIMEOUT)
         except queue.Empty:

@@ -2,7 +2,12 @@
 // What the page knows about the app, and the one polling loop.
 /* ================================================================ app state + polling */
 const V = { view: 'mixer', hidden: false, state: null };
-window.__etcherHidden = (hid) => { V.hidden = hid; meterLine(); if (!hid) { tick(true); meterKick(); } };
+window.__etcherHidden = (hid) => {
+  V.hidden = hid;
+  if (typeof arrVisibility === 'function') arrVisibility();
+  meterLine();
+  if (!hid) { tick(true); meterKick(); }
+};
 window.__etcherGo = (view) => go(view);
 const TASKS = {
   // Each job runs only while the thing that shows it is open (the Session view always).

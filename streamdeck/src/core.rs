@@ -37,6 +37,7 @@ impl Needs {
 
 enum Msg {
     Sd(Value),
+    SdPing(Vec<u8>),
     SdClosed,
     Down,
     Session(Session),
@@ -608,6 +609,11 @@ impl Core {
     fn on_msg(&mut self, m: Msg) {
         match m {
             Msg::Sd(v) => self.on_sd(v),
+            Msg::SdPing(payload) => {
+                if self.w.pong(&payload).is_err() {
+                    self.sd_closed = true;
+                }
+            }
             Msg::SdClosed => self.sd_closed = true,
             Msg::Down => {
                 self.data.up = false;
@@ -686,7 +692,11 @@ pub fn run(mut w: WsWriter, mut r: WsReader, uuid: String, register: String) {
                             }
                         }
                     }
-                    Frame::Ping(_) => {}
+                    Frame::Ping(payload) => {
+                        if tx.send(Msg::SdPing(payload)).is_err() {
+                            return;
+                        }
+                    }
                     Frame::Close => break,
                 }
             }
