@@ -188,6 +188,21 @@ def verify(deck, http):
             deck.key("willDisappear", context)
 
 
+    # The key can disappear without a keyUp when the USB device is removed.
+    context = "held-at-disconnect"
+    deck.own[context] = ("setting", {"chain": CHAIN, "effect": EFFECT, "param": "play",
+                                    "mode": "hold", "face": "own"}, 0)
+    deck.key("willAppear", context)
+    deck.state(context, 0)
+    press("keyDown", context, {"params": {"Play": 0}}, 0)
+    deck.send({"event": "deviceDidDisconnect", "device": DEVICE})
+    expected = (ENDPOINT, {"chain": CHAIN, "effect": EFFECT, "params": {"Play": 1}})
+    actual = http.posts.get(timeout=TIMEOUT)
+    assert actual == expected, (context, expected, actual)
+    deck.key("keyUp", context)
+    deck.key("willDisappear", context)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exe", type=Path, help="Path to the Stream Deck plugin executable")
@@ -222,8 +237,11 @@ def main():
                             verify(deck, http)
                         finally:
                             deck.close()
+                    assert child.wait(timeout=TIMEOUT) == 0
+                    assert http.posts.empty(), "Released the held key more than once"
                 finally:
-                    child.kill()
+                    if child.poll() is None:
+                        child.kill()
         finally:
             http.shutdown()
             server.join()

@@ -31,10 +31,13 @@ pub fn etcher_addr() -> &'static str {
     A.get_or_init(|| std::env::var("ETCHER_ADDR").unwrap_or_else(|_| "127.0.0.1:8768".into()))
 }
 
-/// One call to Etcher. Returns the status and the body text.
-pub fn http(method: &str, path: &str, body: Option<&str>, timeout: Duration) -> Result<(u16, String), String> {
+fn connect() -> Result<TcpStream, String> {
     let addr: SocketAddr = etcher_addr().to_socket_addrs().map_err(|e| e.to_string())?.next().ok_or("no address")?;
-    let mut s = TcpStream::connect_timeout(&addr, Duration::from_millis(500)).map_err(|e| format!("Etcher is not running ({e})"))?;
+    TcpStream::connect_timeout(&addr, Duration::from_millis(500)).map_err(|e| format!("Etcher is not running ({e})"))
+}
+
+/// One call to Etcher. Returns the status and the body text.
+fn http(mut s: TcpStream, method: &str, path: &str, body: Option<&str>, timeout: Duration) -> Result<(u16, String), String> {
     let _ = s.set_read_timeout(Some(timeout));
     let _ = s.set_write_timeout(Some(timeout));
     let _ = s.set_nodelay(true);
@@ -74,13 +77,24 @@ fn unchunk(mut b: &[u8]) -> Vec<u8> {
 
 /// GET that returns the body on a 200 and the error text otherwise.
 pub fn get(path: &str) -> Result<String, String> {
-    let (code, body) = http("GET", path, None, Duration::from_secs(3))?;
+    let (code, body) = http(connect()?, "GET", path, None, Duration::from_secs(3))?;
     if code == 200 { Ok(body) } else { Err(error_text(&body, code)) }
 }
 
-pub fn post(path: &str, body: &str) -> Result<String, String> {
-    let (code, text) = http("POST", path, Some(body), Duration::from_secs(5))?;
-    if code == 200 { Ok(text) } else { Err(error_text(&text, code)) }
+pub enum PostError {
+    Rejected(String),
+    Uncertain(String),
+}
+
+pub fn post(path: &str, body: &str) -> Result<(), PostError> {
+    let stream = connect().map_err(PostError::Rejected)?;
+    let (code, text) = http(stream, "POST", path, Some(body), Duration::from_secs(5))
+        .map_err(PostError::Uncertain)?;
+    match code {
+        200 => Ok(()),
+        400..=499 => Err(PostError::Rejected(error_text(&text, code))),
+        _ => Err(PostError::Uncertain(error_text(&text, code))),
+    }
 }
 
 fn error_text(body: &str, code: u16) -> String {

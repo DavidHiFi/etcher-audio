@@ -1,4 +1,4 @@
-param([string]$Version = '0.3.1.0')
+param([string]$Version = '1.0.0.0')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 $stage = Join-Path $PSScriptRoot stage
@@ -10,7 +10,7 @@ foreach ($exe in 'Etcher','etcher-cli','etcher-devices') {
 }
 Copy-Item "$root/LICENSE" $stage -Force
 if (Test-Path $pkg) { throw "Build in a fresh staging directory. Already present at $pkg" }
-Copy-Item "$root/streamdeck/plugin/$deck" $stage -Recurse
+Copy-Item "$root/streamdeck/plugin/$deck" $stage -Recurse -Exclude '*.bak-*','*.log','_old'
 New-Item -Force -ItemType Directory -Path "$pkg/bin" | Out-Null
 Copy-Item "$root/streamdeck/target/release/etcher-deck.exe" "$pkg/bin" -Force
 [IO.Compression.ZipFile]::CreateFromDirectory($pkg,"$stage/Etcher.streamDeckPlugin",[IO.Compression.CompressionLevel]::Optimal,$true)

@@ -3,7 +3,7 @@
   "Name": "Etcher",
   "Description": "Run the Etcher audio router from your Stream Deck: tracks, sends, effects and the mixer pages.",
   "Author": "DavidHiFi",
-  "Version": "1.1.1.0",
+  "Version": "1.1.2.0",
   "URL": "https://github.com/DavidHiFi",
   "Icon": "imgs/plugin",
   "Category": "Etcher",

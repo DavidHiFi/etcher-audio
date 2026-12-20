@@ -50,7 +50,7 @@ Several antivirus scanners flagged the downloads. The cause is still unknown.<br
 
 Use these instructions for a future build. Skip the 20 December 2026 nightly.
 
-1. Download **Etcher-Nightly-Setup-x64.exe** from [Releases](https://github.com/DavidHiFi/etcher-audio/releases).
+1. Download **Etcher-Setup-x64.exe** from [Releases](https://github.com/DavidHiFi/etcher-audio/releases).
 2. Quit Etcher if it is running. Run setup on 64-bit Windows 10 or 11 (Intel or AMD).
 3. If you use the Elgato Stream Deck app, choose the plug-in during setup.
 4. Open Preferences and choose your audio devices.
@@ -63,7 +63,7 @@ Use these instructions for a future build. Skip the 20 December 2026 nightly.
 - Save a mix and reopen it with the same tracks and effects.
 
 > [!NOTE]
-> This nightly is unsigned. Setup needs internet if Microsoft WebView2 is missing. Install your audio drivers, virtual cables and third-party effects separately.
+> The installer is unsigned. Setup needs internet if Microsoft WebView2 is missing. Install your audio drivers, virtual cables and third-party effects separately.
 
 <details>
 <summary><b>Set up kHs Tape Stop on Stream Deck</b></summary>
@@ -77,7 +77,7 @@ Keep both the effect and its rack on to hear Play. [All key settings](streamdeck
 <details>
 <summary><b>Build from source</b></summary>
 
-Follow the [Windows build and test instructions](CONTRIBUTING.md#build-and-test). The [nightly workflow](.github/workflows/nightly.yml) also checks installation, upgrade and removal.
+Follow the [Windows build and test instructions](CONTRIBUTING.md#build-and-test). The [Windows workflow](.github/workflows/nightly.yml) also checks installation, upgrade and removal.
 
 </details>
 

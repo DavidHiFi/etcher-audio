@@ -24,12 +24,22 @@ function setsTake(j) {
 async function setsLoad() { SETS.at = Date.now(); try { setsTake(await api('/app/sets')); } catch (e) {} }
 async function setsAfter(j) { if (j && j.current) setsTake(j); else await setsLoad(); await Promise.all([loadSession(), loadFx()]); }
 // Before a set is swapped out: ask about unsaved changes, the way Live does. Resolves true to go on.
-function setKeep() {
-  if (!SETS.cur || !SETS.cur.dirty) return Promise.resolve(true);
+async function setKeep() {
+  let status;
+  try {
+    status = await api('/app/sets');
+    if (!status || !status.current) throw new Error("Couldn't check for unsaved changes.");
+    setsTake(status);
+  } catch (e) {
+    toast(e.message, 'bad');
+    return false;
+  }
+  const current = status.current;
+  if (!current.dirty) return true;
   return new Promise(res => {
     let done = false;
     const end = v => { if (!done) { done = true; res(v); } };
-    const d = dialog('Save changes first?', h('p', { text: `${SETS.cur.name} has changes you haven't saved. They're lost if you go on without saving.` }), [
+    dialog('Save changes first?', h('p', { text: `${current.name} has changes you haven't saved. They're lost if you go on without saving.` }), [
       { label: 'Cancel', kind: 'ghost', run: () => end(false) },
       { label: "Don't save", kind: 'ghost', run: () => end(true) },
       { label: 'Save', kind: 'pri', run: () => end('save') },

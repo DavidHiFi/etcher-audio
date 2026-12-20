@@ -33,6 +33,15 @@ const NAME_MAX: usize = 48;
 
 static LOCK: Mutex<()> = Mutex::new(());
 
+// Windows endpoints are shared across profiles. Set this before starting a
+// disposable Etcher process so it cannot claim or change the installed pool.
+const DISABLE_VDEV: &str = "ETCHER_DISABLE_VDEV";
+const VDEV_DISABLED: &str = "Etcher virtual device management is disabled for this process";
+
+fn disabled() -> bool {
+    std::env::var_os(DISABLE_VDEV).as_deref() == Some(std::ffi::OsStr::new("1"))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
@@ -543,6 +552,9 @@ unsafe fn link_slot(dev: &IMMDevice) -> Option<Slot> {
 /// Every endpoint of the Etcher device, in any state (active, disabled).
 /// Endpoints of other devices are skipped without being looked at further.
 pub fn list() -> Result<Vec<VEndpoint>, String> {
+    if disabled() {
+        return Ok(Vec::new());
+    }
     crate::wasapi::init_com();
     let mut out = Vec::new();
     unsafe {
@@ -585,6 +597,9 @@ pub fn list() -> Result<Vec<VEndpoint>, String> {
 /// Carry out one step on one endpoint. Reads the endpoint fresh and refuses
 /// anything that is not an Etcher Virtual Audio endpoint. Needs admin.
 pub fn exec_step(step: &Step) -> Result<(), String> {
+    if disabled() {
+        return Err(VDEV_DISABLED.into());
+    }
     let id = step.id();
     let eps = list()?;
     let e = by_id(&eps, id).ok_or_else(|| format!("No Etcher device with id {id}"))?;
@@ -724,6 +739,9 @@ pub fn run_helper(args: &str, timeout_ms: u32) -> Result<(), String> {
     use windows::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
     use windows::Win32::System::Threading::{GetExitCodeProcess, TerminateProcess, WaitForSingleObject};
     use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
+    if disabled() {
+        return Err(VDEV_DISABLED.into());
+    }
     let exe = helper_exe()?;
     let file = wide(&exe.to_string_lossy());
     let params = wide(args);
@@ -806,6 +824,9 @@ impl Runner for Elevated {
 type Api = Result<Value, (u16, String)>;
 
 fn driver_missing() -> (u16, String) {
+    if disabled() {
+        return (409, VDEV_DISABLED.into());
+    }
     (409, "The Etcher driver isn't installed".into())
 }
 
@@ -853,6 +874,9 @@ fn api_key(b: &Value, track: &str) -> Result<String, (u16, String)> {
 
 /// GET /app/vdev
 pub fn api_view() -> Api {
+    if disabled() {
+        return Ok(json!({ "driver": false, "endpoints": [], "assigned": {} }));
+    }
     let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let eps = list().unwrap_or_default();
     let store = Store::load(&store_path());
@@ -902,6 +926,11 @@ pub fn api_icon(key: &str) -> Result<Vec<u8>, (u16, String)> {
 
 /// POST /app/vdev/detach {track}
 pub fn api_detach(b: Value) -> Api {
+    // An absent driver normally lets Detach discard a stored assignment.
+    // Isolation must preserve the store even if it contains old assignments.
+    if disabled() {
+        return Err(driver_missing());
+    }
     let track = track_of(&b)?;
     let key = api_key(&b, &track)?;
     let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -1000,6 +1029,50 @@ mod tests {
     }
 
     const MIC: &str = "%windir%\\system32\\mmres.dll,-3014";
+
+    #[test]
+    fn isolated_process_cannot_manage_virtual_devices() {
+        use std::os::windows::process::CommandExt;
+        use windows::Win32::System::Threading::CREATE_NO_WINDOW;
+
+        let appdata = tmp("isolated-process");
+        let appdata = appdata.parent().unwrap();
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--ignored", "--exact", "vdev::tests::isolated_process_child"])
+            .env(DISABLE_VDEV, "1")
+            .env("APPDATA", appdata)
+            .env("ETCHER_DEVICES_EXE", appdata.join("missing-helper.exe"))
+            .creation_flags(CREATE_NO_WINDOW.0)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success() && String::from_utf8_lossy(&result.stdout).contains("1 passed"),
+            "{}\n{}",
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr),
+        );
+    }
+
+    #[test]
+    #[ignore = "runs in the isolated child process"]
+    fn isolated_process_child() {
+        assert!(disabled());
+        let path = store_path();
+        attach(&path, &pool(), &Fake::default(), "track", Kind::Input, "Track", None).unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let denied = (409, VDEV_DISABLED.to_string());
+        let body = json!({ "track": "track", "name": "Changed" });
+        assert_eq!(api_view().unwrap(), json!({ "driver": false, "endpoints": [], "assigned": {} }));
+        assert_eq!(api_attach(body.clone(), |_| None), Err(denied.clone()));
+        assert_eq!(api_edit(body.clone()), Err(denied.clone()));
+        assert_eq!(api_detach(body.clone()), Err(denied.clone()));
+        assert_eq!(api_rename(body), Err(denied.clone()));
+        assert_eq!(api_tidy(&[]), Err(denied));
+        assert!(list().unwrap().is_empty());
+        assert_eq!(exec_step(&Step::Show { id: "placeholder".into() }), Err(VDEV_DISABLED.into()));
+        assert_eq!(run_helper("list", 0), Err(VDEV_DISABLED.into()));
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+    }
 
     #[test]
     fn slot_names_round_trip() {

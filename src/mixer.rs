@@ -138,13 +138,13 @@ unsafe fn sessions(dev: &IMMDevice, names: &HashMap<u32, String>) -> windows::co
             .and_then(|m| m.GetPeakValue())
             .unwrap_or(0.0);
         let playing = s.ctl.GetState().map(|st| st == AudioSessionStateActive).unwrap_or(false);
-        let volume = vol.GetMasterVolume().unwrap_or(1.0);
-        let muted = vol.GetMute().map(|b| b.as_bool()).unwrap_or(false);
         if let Some(a) = apps.iter_mut().find(|a| a.key == s.key) {
             a.peak = a.peak.max(peak);
             a.playing |= playing;
             continue;
         }
+        let volume = vol.GetMasterVolume().unwrap_or(1.0);
+        let muted = vol.GetMute().map(|b| b.as_bool()).unwrap_or(false);
         let name = if s.key == "#system" {
             "System sounds".to_string()
         } else {
@@ -160,7 +160,7 @@ unsafe fn sessions(dev: &IMMDevice, names: &HashMap<u32, String>) -> windows::co
             playing,
         });
     }
-    apps.sort_by(|a, b| (a.key == "#system").cmp(&(b.key == "#system")).then(a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+    apps.sort_by_cached_key(|app| (app.key == "#system", app.name.to_lowercase()));
     Ok(apps)
 }
 

@@ -1,4 +1,4 @@
-Download **Etcher-Nightly-Setup-x64.exe** for 64-bit Windows 10 or 11 on Intel or AMD. The installer is unsigned. Windows may show an unknown publisher warning.
+Download **Etcher-Setup-x64.exe** for 64-bit Windows 10 or 11 on Intel or AMD. The installer is unsigned. Windows may show an unknown publisher warning.
 
 Quit Etcher before updating. Setup offers the Stream Deck plug-in if it finds the Elgato app. It downloads Microsoft WebView2 if needed. Install audio drivers, virtual cables and third-party effects separately.
 

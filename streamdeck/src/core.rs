@@ -11,6 +11,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -40,14 +41,32 @@ enum Msg {
     Down,
     Session(Session),
     Fx(Fx),
+    FxUnavailable,
     Mixer(Value),
     Posted(String, Result<(), String>),
     Lists(String, String, Value),
 }
 
 enum Job {
-    Post { ctx: String, path: &'static str, body: Value },
+    Post { ctx: String, path: &'static str, body: Value, hold: Option<HoldPost> },
     Lists { ctx: String, action: String },
+}
+
+#[derive(Clone)]
+enum HoldPost {
+    Press(Arc<AtomicBool>),
+    Release(Arc<AtomicBool>),
+}
+
+fn should_post(hold: Option<&HoldPost>, closing: bool) -> bool {
+    match hold {
+        Some(HoldPost::Release(attempted)) => attempted.load(Ordering::Acquire),
+        Some(HoldPost::Press(attempted)) if !closing => {
+            attempted.store(true, Ordering::Release);
+            true
+        }
+        _ => !closing,
+    }
 }
 
 struct Key {
@@ -58,7 +77,36 @@ struct Key {
     long_fired: bool,
     /// When a held step key repeats next.
     rep_at: Option<Instant>,
+    /// The matching release, resolved with the settings and FX present at press time.
+    release: Option<Vec<Do>>,
+    hold_attempted: Arc<AtomicBool>,
     shown: u64,
+}
+
+impl Key {
+    fn begin_hold(&mut self, data: &Data, nav: &Nav) -> Vec<Do> {
+        if self.release.is_some() {
+            return vec![];
+        }
+        if !data.up {
+            return vec![Do::Alert("Etcher is offline".into())];
+        }
+        if self.action == "setting" {
+            let chain = self.settings["chain"].as_str().unwrap_or("");
+            let effect = self.settings["effect"].as_str().unwrap_or("");
+            if data.fx.as_ref().and_then(|fx| fx.find(chain, effect)).is_none() {
+                return vec![Do::Alert("The effect is unavailable".into())];
+            }
+        }
+        let press = actions::react(&self.action, &self.settings, Ev::Down, data, nav);
+        self.hold_attempted = Arc::new(AtomicBool::new(false));
+        self.release = Some(actions::react(&self.action, &self.settings, Ev::Up, data, nav));
+        press
+    }
+
+    fn end_hold(&mut self) -> Vec<Do> {
+        self.release.take().unwrap_or_default()
+    }
 }
 
 /// A held step key waits this long, then repeats at the second pace.
@@ -80,6 +128,7 @@ struct Core {
     /// Writes sent and not yet answered, and when the last one came back.
     pending: usize,
     settled_at: Instant,
+    sd_closed: bool,
 }
 
 /// Poll Etcher while something on screen needs it; never spin.
@@ -172,14 +221,21 @@ fn poller(tx: Sender<Msg>, needs: Arc<Mutex<Needs>>, rx: Receiver<()>) {
             }
         }
         if n.fx && (forced || tick % 2 == 0 || last_fx == 0) {
-            if let Ok(text) = net::get("/app/fx?brief=1") {
+            let fresh = net::get("/app/fx?brief=1").ok().and_then(|text| {
                 let h = hash(&text);
                 if h != last_fx {
-                    last_fx = h;
                     if let Ok(v) = serde_json::from_str::<Value>(&text) {
+                        last_fx = h;
                         let _ = tx.send(Msg::Fx(Fx::parse(&v)));
+                    } else {
+                        return None;
                     }
                 }
+                Some(())
+            });
+            if fresh.is_none() {
+                last_fx = 0;
+                let _ = tx.send(Msg::FxUnavailable);
             }
         }
         if n.mixer && (forced || tick % 4 == 0 || last_mix == 0) {
@@ -204,17 +260,32 @@ fn hash<T: Hash + ?Sized>(t: &T) -> u64 {
 }
 
 /// Posts and the lists the settings panel fills from, one at a time.
-fn worker(tx: Sender<Msg>, rx: Receiver<Job>, poll: Sender<()>) {
+fn worker(tx: Sender<Msg>, rx: Receiver<Job>, poll: Sender<()>, closing: Arc<AtomicBool>) {
     while let Ok(job) = rx.recv() {
         match job {
-            Job::Post { ctx, path, body } => {
-                let r = net::post(path, &body.to_string()).map(|_| ());
+            Job::Post { ctx, path, body, hold } => {
+                if !should_post(hold.as_ref(), closing.load(Ordering::Acquire)) {
+                    let _ = tx.send(Msg::Posted(ctx, Ok(())));
+                    continue;
+                }
+                let r = net::post(path, &body.to_string()).map_err(|error| match error {
+                    // The key may have gone away while the request was in flight.
+                    // A rejected press must never change the effect on release.
+                    net::PostError::Rejected(message) => {
+                        if let Some(HoldPost::Press(attempted)) = &hold {
+                            attempted.store(false, Ordering::Release);
+                        }
+                        message
+                    }
+                    net::PostError::Uncertain(message) => message,
+                });
                 let _ = tx.send(Msg::Posted(ctx, r));
                 let _ = poll.send(());
             }
-            Job::Lists { ctx, action } => {
+            Job::Lists { ctx, action } if !closing.load(Ordering::Acquire) => {
                 let _ = tx.send(Msg::Lists(ctx, action, lists()));
             }
+            Job::Lists { .. } => {}
         }
     }
 }
@@ -276,8 +347,15 @@ pub fn lists() -> Value {
 
 impl Core {
     fn send(&mut self, v: Value) {
-        if self.w.text(&v.to_string()).is_err() {
-            std::process::exit(0);
+        if !self.sd_closed && self.w.text(&v.to_string()).is_err() {
+            self.sd_closed = true;
+        }
+    }
+
+    fn remove_key(&mut self, ctx: &str) {
+        if let Some(mut key) = self.keys.remove(ctx) {
+            let todo = key.end_hold();
+            self.dispatch(ctx, todo, Some(HoldPost::Release(key.hold_attempted)));
         }
     }
 
@@ -337,12 +415,16 @@ impl Core {
     }
 
     fn do_all(&mut self, ctx: &str, todo: Vec<Do>) {
+        self.dispatch(ctx, todo, None);
+    }
+
+    fn dispatch(&mut self, ctx: &str, todo: Vec<Do>, hold: Option<HoldPost>) {
         let mut redraw = false;
         for d in todo {
             match d {
                 Do::Post(path, body) => {
                     self.pending += 1;
-                    let _ = self.jobs.send(Job::Post { ctx: ctx.to_string(), path, body });
+                    let _ = self.jobs.send(Job::Post { ctx: ctx.to_string(), path, body, hold: hold.clone() });
                 }
                 Do::Profile(p) => {
                     let dev = self.keys.get(ctx).map(|k| k.device.clone()).unwrap_or_else(|| self.device.clone());
@@ -383,16 +465,17 @@ impl Core {
         let action = v["action"].as_str().unwrap_or("").strip_prefix(PREFIX).unwrap_or("").to_string();
         match name {
             "willAppear" => {
+                self.remove_key(&ctx);
                 let dev = v["device"].as_str().unwrap_or("").to_string();
                 if !dev.is_empty() {
                     self.device = dev.clone();
                 }
-                self.keys.insert(ctx.clone(), Key { action, settings: v["payload"]["settings"].clone(), device: dev, down_at: None, long_fired: false, rep_at: None, shown: 0 });
+                self.keys.insert(ctx.clone(), Key { action, settings: v["payload"]["settings"].clone(), device: dev, down_at: None, long_fired: false, rep_at: None, release: None, hold_attempted: Arc::default(), shown: 0 });
                 self.update_needs();
                 self.draw(&ctx);
             }
             "willDisappear" => {
-                self.keys.remove(&ctx);
+                self.remove_key(&ctx);
                 self.update_needs();
             }
             "didReceiveSettings" => {
@@ -407,6 +490,14 @@ impl Core {
                 if v["payload"].get("settings").is_some() {
                     k.settings = v["payload"]["settings"].clone();
                 }
+                if k.release.is_some() {
+                    if !down {
+                        let todo = k.end_hold();
+                        let hold = HoldPost::Release(k.hold_attempted.clone());
+                        self.dispatch(&ctx, todo, Some(hold));
+                    }
+                    return;
+                }
                 match actions::mode(&k.action, &k.settings) {
                     Mode::Instant => {
                         k.rep_at = None;
@@ -420,7 +511,13 @@ impl Core {
                             self.press(&ctx, Ev::Short);
                         }
                     }
-                    Mode::Hold => self.press(&ctx, if down { Ev::Down } else { Ev::Up }),
+                    Mode::Hold => {
+                        if down {
+                            let todo = k.begin_hold(&self.data, &self.nav);
+                            let hold = HoldPost::Press(k.hold_attempted.clone());
+                            self.dispatch(&ctx, todo, Some(hold));
+                        }
+                    }
                     Mode::Timed => {
                         if down {
                             k.down_at = Some(Instant::now());
@@ -448,6 +545,18 @@ impl Core {
             "deviceDidConnect" => {
                 if let Some(d) = v["device"].as_str() {
                     self.device = d.to_string();
+                }
+            }
+            "deviceDidDisconnect" => {
+                if let Some(device) = v["device"].as_str() {
+                    let contexts: Vec<_> = self.keys.iter()
+                        .filter(|(_, key)| key.device == device)
+                        .map(|(ctx, _)| ctx.clone())
+                        .collect();
+                    for ctx in contexts {
+                        self.remove_key(&ctx);
+                    }
+                    self.update_needs();
                 }
             }
             "systemDidWakeUp" => {
@@ -499,9 +608,10 @@ impl Core {
     fn on_msg(&mut self, m: Msg) {
         match m {
             Msg::Sd(v) => self.on_sd(v),
-            Msg::SdClosed => std::process::exit(0),
+            Msg::SdClosed => self.sd_closed = true,
             Msg::Down => {
                 self.data.up = false;
+                self.data.fx = None;
                 self.draw_all();
             }
             Msg::Session(mut s) => {
@@ -530,6 +640,11 @@ impl Core {
                 self.data.fx = Some(f);
                 self.draw_all();
             }
+            Msg::FxUnavailable => {
+                if self.data.fx.take().is_some() {
+                    self.draw_all();
+                }
+            }
             Msg::Mixer(v) => {
                 self.data.mixer = Some(v);
                 self.draw_all();
@@ -557,9 +672,10 @@ pub fn run(mut w: WsWriter, mut r: WsReader, uuid: String, register: String) {
     let (poll_tx, poll_rx) = channel::<()>();
     let (job_tx, job_rx) = channel::<Job>();
     let needs = Arc::new(Mutex::new(Needs::default()));
+    let closing = Arc::new(AtomicBool::new(false));
 
     {
-        let tx = tx.clone();
+        let (tx, closing) = (tx.clone(), closing.clone());
         thread::spawn(move || {
             while let Ok(f) = r.next() {
                 match f {
@@ -574,6 +690,7 @@ pub fn run(mut w: WsWriter, mut r: WsReader, uuid: String, register: String) {
                     Frame::Close => break,
                 }
             }
+            closing.store(true, Ordering::Release);
             let _ = tx.send(Msg::SdClosed);
         });
     }
@@ -581,20 +698,91 @@ pub fn run(mut w: WsWriter, mut r: WsReader, uuid: String, register: String) {
         let (tx, needs) = (tx.clone(), needs.clone());
         thread::spawn(move || poller(tx, needs, poll_rx));
     }
-    {
-        let (tx, poll) = (tx.clone(), poll_tx.clone());
-        thread::spawn(move || worker(tx, job_rx, poll));
-    }
+    let worker_thread = {
+        let (tx, poll, closing) = (tx.clone(), poll_tx.clone(), closing.clone());
+        thread::spawn(move || worker(tx, job_rx, poll, closing))
+    };
 
-    let mut core = Core { w, uuid, keys: HashMap::new(), data: Data::default(), nav: Nav::default(), needs, poll: poll_tx, jobs: job_tx, device: String::new(), pending: 0, settled_at: Instant::now() };
-    loop {
+    let mut core = Core { w, uuid, keys: HashMap::new(), data: Data::default(), nav: Nav::default(), needs, poll: poll_tx, jobs: job_tx, device: String::new(), pending: 0, settled_at: Instant::now(), sd_closed: false };
+    while !core.sd_closed {
         let wait = core.next_long().unwrap_or(Duration::from_secs(3600));
         match rx.recv_timeout(wait) {
             Ok(m) => core.on_msg(m),
             Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => return,
+            Err(RecvTimeoutError::Disconnected) => break,
         }
-        core.fire_long();
-        core.fire_repeat();
+        if !core.sd_closed {
+            core.fire_long();
+            core.fire_repeat();
+        }
+    }
+    closing.store(true, Ordering::Release);
+    let contexts: Vec<_> = core.keys.keys().cloned().collect();
+    for ctx in contexts {
+        core.remove_key(&ctx);
+    }
+    drop(core);
+    let _ = worker_thread.join();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shutdown_only_posts_releases_for_attempted_holds() {
+        let attempted = Arc::new(AtomicBool::new(false));
+        let press = HoldPost::Press(attempted.clone());
+        let release = HoldPost::Release(attempted);
+        assert!(!should_post(None, true));
+        assert!(!should_post(Some(&press), true));
+        assert!(!should_post(Some(&release), true));
+        assert!(should_post(Some(&press), false));
+        assert!(should_post(Some(&release), true));
+    }
+
+    #[test]
+    fn tape_stop_hold_releases_original_target_once_after_state_changes() {
+        let mut key = Key {
+            action: "setting".into(),
+            settings: json!({"chain": "voice", "effect": "Tape", "param": "play", "mode": "hold"}),
+            device: String::new(),
+            down_at: None,
+            long_fired: false,
+            rep_at: None,
+            release: None,
+            hold_attempted: Arc::default(),
+            shown: 0,
+        };
+        let mut data = Data::default();
+        let nav = Nav::default();
+
+        assert!(matches!(key.begin_hold(&data, &nav).as_slice(), [Do::Alert(_)]));
+        assert!(key.end_hold().is_empty());
+
+        data.up = true;
+        assert!(matches!(key.begin_hold(&data, &nav).as_slice(), [Do::Alert(_)]));
+        assert!(key.end_hold().is_empty());
+        data.fx = Some(Fx::parse(&json!({
+            "bypass": true,
+            "chains": [{"name": "voice", "effects": [
+                {"kind": "plugin", "name": "kHs Tape Stop", "label": "Tape", "params": {"Play": 1}}
+            ]}]
+        })));
+        assert_eq!(
+            key.begin_hold(&data, &nav),
+            vec![Do::Post("/app/fx/effect", json!({"chain": "voice", "effect": "Tape", "params": {"Play": 0}}))]
+        );
+        assert!(key.begin_hold(&data, &nav).is_empty());
+
+        data.up = false;
+        data.fx = None;
+        key.settings = json!({"chain": "other", "effect": "Different", "param": "mix", "mode": "toggle"});
+        assert!(key.begin_hold(&data, &nav).is_empty());
+        assert_eq!(
+            key.end_hold(),
+            vec![Do::Post("/app/fx/effect", json!({"chain": "voice", "effect": "Tape", "params": {"Play": 1}}))]
+        );
+        assert!(key.end_hold().is_empty());
     }
 }

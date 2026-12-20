@@ -1,5 +1,5 @@
 #ifndef AppVersion
-  #define AppVersion "0.3.1.0"
+  #define AppVersion "1.0.0.0"
 #endif
 
 [Setup]
@@ -16,7 +16,7 @@ ArchitecturesAllowed=x64os
 ArchitecturesInstallIn64BitMode=x64os
 MinVersion=10.0
 OutputDir=out
-OutputBaseFilename=Etcher-Nightly-Setup-x64
+OutputBaseFilename=Etcher-Setup-x64
 SetupIconFile=..\etcher.ico
 UninstallDisplayIcon={app}\Etcher.exe
 Compression=lzma2

@@ -1,96 +1,170 @@
-name: Windows nightly
+name: Windows release
 on:
   push:
     branches: [nightly]
   workflow_dispatch:
+    inputs:
+      channel:
+        type: choice
+        description: Build only, publish a checked nightly, or prepare a stable draft
+        default: test
+        options: [test, nightly, stable]
 concurrency:
-  group: windows-nightly-${{ github.ref }}
-  cancel-in-progress: true
+  group: windows-release-${{ github.ref }}
+  cancel-in-progress: false
 permissions:
   contents: read
 jobs:
   windows:
-    runs-on: windows-latest
+    runs-on: windows-2025
     timeout-minutes: 40
     env:
       RUSTFLAGS: "-C target-feature=+crt-static"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: |
             .
             streamdeck
-          cache-on-failure: true
-      - name: Mixer and browser
-        run: node tests/js-smoke.mjs
+      - name: Check controls and release rules
+        run: |
+          node tests/js-smoke.mjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node tests/meter-regression.mjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node tests/sets-regression.mjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -B packaging/test_check_release.py
       - name: Build the mixer
         run: cargo build --locked --release --bins
-      - name: Build the Stream Deck plugin
+      - name: Build the Stream Deck plug-in
         run: cargo build --locked --release --manifest-path streamdeck/Cargo.toml
-      - uses: actions/upload-artifact@v4
+      - name: Pack setup
+        run: |
+          if (!(Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup --yes --no-progress }
+          rustc --version --verbose
+          Get-Item "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" | ForEach-Object { $_.VersionInfo.FileVersion }
+          $version = (cargo metadata --locked --format-version 1 --no-deps | ConvertFrom-Json).packages[0].version
+          if (!$version) { throw 'Missing Etcher version' }
+          $revision = if ('${{ inputs.channel }}' -eq 'stable') { 0 } else { [int]$env:GITHUB_RUN_NUMBER }
+          ./packaging/build.ps1 -Version "$version.$revision"
+          Get-FileHash packaging/stage/MicrosoftEdgeWebview2Setup.exe | Format-List
+      - name: Install, upgrade and remove
+        run: ./packaging/smoke.ps1 -Disposable
+      - name: Stream Deck controls
+        run: python streamdeck/tools/test-tape.py streamdeck/target/release/etcher-deck.exe
+      - name: Stream Deck tests
+        run: cargo test --locked --release --manifest-path streamdeck/Cargo.toml
+      - name: Mixer tests
+        run: cargo test --locked --release --lib --bin Etcher --test contract
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: setup
+          path: packaging/out/*
+          retention-days: 2
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: windows-binaries
           path: |
             target/release/*.exe
             streamdeck/target/release/etcher-deck.exe
-      - name: Pack setup
-        run: |
-          if (!(Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup --yes --no-progress }
-          ./packaging/build.ps1 -Version "0.3.1.$(5 + [int]$env:GITHUB_RUN_NUMBER)"
-      - name: Install, upgrade, uninstall
-        run: ./packaging/smoke.ps1
-      - name: Stream Deck controls
-        run: python streamdeck/tools/test-tape.py streamdeck/target/release/etcher-deck.exe
-      - name: Stream Deck tests
-        run: cargo test --locked --release --manifest-path streamdeck/Cargo.toml
-      - uses: actions/upload-artifact@v4
-        with:
-          name: setup
-          path: packaging/out/*
+          retention-days: 2
           if-no-files-found: error
-
-      - name: Mixer tests
-        run: cargo test --locked --release --lib --bin Etcher --test contract
-  release:
+  draft:
     needs: windows
-    if: github.repository == 'DavidHiFi/etcher-audio' && (github.ref == 'refs/heads/nightly' || (github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'))
-    outputs:
-      tag: ${{ steps.publish.outputs.tag }}
+    if: github.repository == 'DavidHiFi/etcher-audio' && ((github.ref == 'refs/heads/nightly' && github.event_name == 'push') || (github.ref == 'refs/heads/main' && inputs.channel != 'test'))
     permissions:
       contents: write
+      attestations: write
+      id-token: write
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.stage.outputs.tag }}
+      id: ${{ steps.stage.outputs.id }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
         with:
           name: setup
           path: dist
-      - name: Publish tested nightly
-        id: publish
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Archive the source and record the three tested files
         run: |
           git archive --format=zip --prefix=Etcher/ -o dist/Etcher-source.zip HEAD
           cd dist
-          sha256sum Etcher-Nightly-Setup-x64.exe Etcher.streamDeckPlugin Etcher-source.zip > SHA256SUMS.txt
-          stamp=$(date -u -d '+8 hours' +%F)
-          tag="nightly-$stamp-$GITHUB_RUN_NUMBER"
+          sha256sum Etcher-Setup-x64.exe Etcher-source.zip Etcher.streamDeckPlugin > SHA256SUMS.txt
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-checksums: dist/SHA256SUMS.txt
+          create-storage-record: false
+      - name: Prepare a draft for review
+        id: stage
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          set -euo pipefail
+          version=$(python3 -c "import tomllib; print(tomllib.load(open('Cargo.toml','rb'))['package']['version'])")
+          if [[ "$CHANNEL" == stable ]]; then
+            tag="v$version"
+            title="Etcher $version"
+            notes=packaging/stable.md
+            options=()
+          else
+            stamp=$(TZ=Australia/Perth date +%F)
+            tag="nightly-$stamp-$GITHUB_RUN_NUMBER"
+            title="Etcher nightly · $stamp"
+            notes=packaging/nightly.md
+            options=(--prerelease)
+          fi
+          gh release create "$tag" --draft "${options[@]}" --target "$GITHUB_SHA" --title "$title" --notes-file "$notes" \
+            dist/Etcher-Setup-x64.exe dist/Etcher-source.zip dist/Etcher.streamDeckPlugin
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          gh release create "$tag" --prerelease --target "$GITHUB_SHA" --title "Etcher nightly · $stamp" \
-            --notes-file ../packaging/nightly.md \
-            Etcher-Nightly-Setup-x64.exe Etcher.streamDeckPlugin Etcher-source.zip SHA256SUMS.txt
-
+          echo "id=$(gh release view "$tag" --json databaseId -q .databaseId)" >> "$GITHUB_OUTPUT"
   scan:
-    needs: release
+    needs: draft
     permissions:
       contents: write
-    uses: DavidHiFi/.github/.github/workflows/release-scan.yml@main
+    uses: DavidHiFi/.github/.github/workflows/release-scan.yml@03641f50ada1b56386bfc8a02e99d29893e37587
     with:
-      tag: ${{ needs.release.outputs.tag }}
+      tag: ${{ needs.draft.outputs.tag }}
     secrets:
       VT_API_KEY: ${{ secrets.VT_API_KEY }}
+  verify:
+    needs: [draft, scan]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      attestations: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          name: setup
+          path: dist
+      - name: Check the exact draft before publishing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.draft.outputs.tag }}
+          ID: ${{ needs.draft.outputs.id }}
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          set -euo pipefail
+          git archive --format=zip --prefix=Etcher/ -o dist/Etcher-source.zip HEAD
+          gh release download "$TAG" --pattern SHA256SUMS.txt --dir dist
+          for file in dist/Etcher*; do
+            gh attestation verify "$file" -R "$GITHUB_REPOSITORY" --source-digest "$GITHUB_SHA"
+          done
+          gh api "repos/$GITHUB_REPOSITORY/releases/$ID" | python3 packaging/check_release.py "$TAG" "$GITHUB_SHA" dist
+          if [[ "$CHANNEL" == stable ]]; then
+            echo 'Stable draft ready for final review.' >> "$GITHUB_STEP_SUMMARY"
+          else
+            gh release edit "$TAG" --draft=false --prerelease
+          fi

@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   scan:
-    uses: DavidHiFi/.github/.github/workflows/release-scan.yml@main
+    uses: DavidHiFi/.github/.github/workflows/release-scan.yml@03641f50ada1b56386bfc8a02e99d29893e37587
     with:
       tag: ${{ github.event.release.tag_name || inputs.tag }}
     secrets:

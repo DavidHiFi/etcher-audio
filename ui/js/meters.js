@@ -2,6 +2,7 @@
 // Level meters: the live meter line and their drawing.
 /* ---- meters: a live line from the mixer, drawn every frame like Live's */
 const MT = { es: null, live: false, dirty: false, full: 0, sig: '', running: false, d: {}, fb: {}, t: 0, els: null };
+const METER_SILENCE = [0, 0];
 // A theme change clears the cached meter colours so the next frame picks up the new ones.
 window.vmReset = () => { MT.els = null; };
 // Falls are per second on the 60 dB meter scale. Settings pick the speed and how long the peak line waits.
@@ -27,14 +28,14 @@ function meterLine() {
       }, 65);
     }
     if (j.sig !== MT.sig) { if (MT.sig) MT.dirty = true; MT.sig = j.sig; }
-    const seen = new Set();
+    const seen = j.sig !== MT.prunedSig ? new Set() : null;
     for (const [id, l, r, gr, cs, cf, pf] of j.strips) {
-      const m = MT.d[id] ||= {};
-      m.t = [l, r]; m.gr = gr; m.cs = cs; m.cf = cf; m.pf = pf || 0;
-      seen.add(id);
+      const m = MT.d[id] ||= { t: [0, 0] };
+      m.t[0] = l; m.t[1] = r; m.gr = gr; m.cs = cs; m.cf = cf; m.pf = pf || 0;
+      if (seen) seen.add(id);
     }
     // A deleted strip's meter goes too, so the list never grows for the life of the page.
-    if (j.sig !== MT.prunedSig) { MT.prunedSig = j.sig; for (const id in MT.d) if (!seen.has(id)) delete MT.d[id]; }
+    if (seen) { MT.prunedSig = j.sig; for (const id in MT.d) if (!seen.has(id)) delete MT.d[id]; }
     if (MT.dirty) tick();
     meterKick();
   };
@@ -139,10 +140,10 @@ function meterFrame(now) {
   const FALL = meterFall(), HOLD_MS = meterHold();
   for (const el of els) {
     const id = el._id;
-    let tg = [0, 0], gr = 0, cs = -1, cf = 0, pf = 0;
+    let tg = METER_SILENCE, gr = 0, cs = -1, cf = 0, pf = 0;
     if (MT.live) { const m = MT.d[id]; if (m) { tg = m.t; gr = m.gr; cs = m.cs; cf = m.cf; pf = m.pf; } }
     else { const L = MT.fb[id]; if (L) { tg = L.peak; gr = L.fx && L.fx.reduction && L.fx.reduction.length ? Math.max(...L.fx.reduction) : 0; if (L.clip && L.clip.len > 0) { cs = L.clip.slot; cf = L.clip.pos / L.clip.len; } } }
-    if (!run) { tg = [0, 0]; gr = 0; cs = -1; pf = 0; }
+    if (!run) { tg = METER_SILENCE; gr = 0; cs = -1; pf = 0; }
     const st = el._mt ||= { v: [0, 0], hv: [0, 0], ht: [0, 0], clip: false, gr: -1, pf: 0, g: el.querySelector('.gr i') };
     for (let i = 0; i < 2; i++) {
       const lv = gainToPos(tg[i] || 0);

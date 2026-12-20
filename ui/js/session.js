@@ -59,7 +59,17 @@ let sessSent = 0, sessShown = 0;
 async function sessApi(path, body) {
   const n = ++sessSent;
   const j = await api(path, body);
-  if (n > sessShown) { sessShown = n; SM.data = j; }
+  if (n > sessShown) {
+    sessShown = n;
+    SM.data = j;
+    // The desk can skip repainting when only the live levels change.
+    if (!MT.live) {
+      const live = {};
+      for (const strip of j.live?.strips || []) live[strip.id] = strip;
+      MT.fb = live;
+      meterKick();
+    }
+  }
   return j;
 }
 let sendErrAt = 0;
