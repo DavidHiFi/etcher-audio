@@ -7,6 +7,7 @@
 use crate::applog;
 use crate::asio;
 use crate::fx::{self, Bank, ChainLive};
+use crate::own;
 use crate::pool;
 use crate::probe;
 use crate::procs;
@@ -131,6 +132,11 @@ pub struct Track {
     /// milliseconds (0 to 1000), sends included.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub delay_ms: f32,
+    /// Lowest delay: never held back to line up with slower tracks when
+    /// delay compensation is on. For a live microphone and the return it
+    /// plays through.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub low_delay: bool,
     #[serde(default)]
     pub arm: bool,
     /// Audio To: "master", "none" (sends only), or "device:<name>".
@@ -190,6 +196,11 @@ pub struct Return {
     /// milliseconds (0 to 1000), sends included.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub delay_ms: f32,
+    /// Lowest delay: never held back to line up with slower tracks when
+    /// delay compensation is on. For a live microphone and the return it
+    /// plays through.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub low_delay: bool,
     #[serde(default)]
     pub arm: bool,
     /// "master" or "device:<name>".
@@ -1308,6 +1319,7 @@ pub fn migrate(cfg: &RouterCfg) -> Session {
             solo: false,
             group: String::new(),
             delay_ms: 0.0,
+            low_delay: false,
             arm: false,
             to: format!("device:{}", m.to),
         });
@@ -1345,6 +1357,7 @@ pub fn migrate(cfg: &RouterCfg) -> Session {
             solo: false,
             group: String::new(),
             delay_ms: 0.0,
+            low_delay: false,
             arm: false,
             to: if to_main { "master".into() } else { "none".into() },
             sends,
@@ -1380,6 +1393,7 @@ pub fn migrate(cfg: &RouterCfg) -> Session {
             solo: false,
             group: String::new(),
             delay_ms: 0.0,
+            low_delay: false,
             arm: false,
             to: "master".into(),
             sends: BTreeMap::new(),
@@ -1409,6 +1423,8 @@ pub struct StripLive {
     pub id: String,
     /// Peak after the fader, left and right, 0 to 1 and over.
     pub peak: [f32; 2],
+    /// Loudness over the last three seconds, in LUFS; -70 is silence.
+    pub loud: f32,
     /// live, waiting, off or error.
     pub state: &'static str,
     pub detail: String,
@@ -1488,7 +1504,7 @@ pub struct Glitches {
 
 impl Glitches {
     /// Everything that counts as a hiccup, for deciding whether to tell the owner.
-    fn total(&self) -> u64 {
+    pub fn total(&self) -> u64 {
         self.in_drops + self.in_gaps + self.asio_in_drops + self.out_trims + self.out_underruns + self.late_ticks + self.chain_skips
     }
 
@@ -1652,6 +1668,9 @@ pub fn recordings_dir() -> PathBuf {
 /// Balance with unity in the middle: turning one way fades the other side
 /// out, the near side stays full.
 pub fn pan_gains(p: f32) -> (f32, f32) {
+    if p == 0.0 {
+        return (1.0, 1.0); // the sums below land a hair under, and a centred strip must pass sound unchanged
+    }
     let th = std::f32::consts::FRAC_PI_4 * (1.0 + p.clamp(-1.0, 1.0));
     let k = std::f32::consts::SQRT_2;
     ((k * th.cos()).min(1.0), (k * th.sin()).min(1.0))
@@ -1724,6 +1743,53 @@ fn fader(src: &[f32], dst: &mut [f32], vol: &mut f32, want_vol: f32, pan: &mut f
     peak
 }
 
+/// The fastest an automated fader moves in one frame, so a hard step in a
+/// line (or the song jumping back to its loop start) is a 3 ms slope and not
+/// a click. Any slope a person can draw is slower and followed exactly.
+const AUTO_STEP: f32 = 1.0 / 128.0;
+
+/// `fader` for a strip the song's automation drives: `vols` and `pans` hold a
+/// value for every frame. The one without a line glides to its setting.
+#[allow(clippy::too_many_arguments)]
+fn fader_along(src: &[f32], dst: &mut [f32], vol: &mut f32, vols: Option<&[f32]>, want_vol: f32, pan: &mut f32, pans: Option<&[f32]>, want_pan: f32) -> [f32; 2] {
+    let frames = src.len() / 2;
+    let mut peak = [0f32; 2];
+    if frames == 0 {
+        return peak;
+    }
+    let toward = |cur: f32, to: f32| if (to - cur).abs() <= AUTO_STEP { to } else { cur + AUTO_STEP.copysign(to - cur) };
+    let dv = (want_vol - *vol) / frames as f32;
+    let dp = (want_pan - *pan) / frames as f32;
+    let (mut gl, mut gr) = pan_gains(*pan);
+    for f in 0..frames {
+        *vol = match vols {
+            Some(v) => toward(*vol, v[f]),
+            None => *vol + dv,
+        };
+        let p = match pans {
+            Some(p) => toward(*pan, p[f]),
+            None => *pan + dp,
+        };
+        if p != *pan {
+            *pan = p;
+            (gl, gr) = pan_gains(p);
+        }
+        let l = src[2 * f] * *vol * gl;
+        let r = src[2 * f + 1] * *vol * gr;
+        dst[2 * f] = l;
+        dst[2 * f + 1] = r;
+        peak[0] = peak[0].max(l.abs());
+        peak[1] = peak[1].max(r.abs());
+    }
+    if vols.is_none() {
+        *vol = want_vol;
+    }
+    if pans.is_none() {
+        *pan = want_pan;
+    }
+    peak
+}
+
 /// Add src into dst at a gliding level.
 fn add_at(src: &[f32], dst: &mut [f32], cur: &mut f32, want: f32) {
     let n = src.len().min(dst.len());
@@ -1753,6 +1819,7 @@ struct Glide {
     pan: f32,
     sends: HashMap<String, f32>,
     peak: [f32; 2],
+    loud: etcher_fx::measure::Loudness,
     fresh: bool,
 }
 
@@ -1823,6 +1890,15 @@ pub struct Mixer {
     pdc_rec_buf: Vec<f32>,
     /// The tracks' alignment target in samples (folded into delay_ms).
     pdc_target_t: u32,
+    /// The longest return path: a track's own sound waits this long after its
+    /// sends have left, so it lands together with what comes back.
+    pdc_target_r: u32,
+    pdc_dry: HashMap<String, Delay>,
+    /// A grouped track's sends skip the group's delay, so they wait for it
+    /// here (the taps before and after the fader).
+    pdc_send_pre: HashMap<String, Delay>,
+    pdc_send_post: HashMap<String, Delay>,
+    pdc_send_buf: Vec<f32>,
     /// How many times the over-cap warning has fired. Latched, so a raw
     /// maximum oscillating between two over-cap values warns once.
     pdc_warnings: u64,
@@ -1838,7 +1914,7 @@ pub struct Mixer {
     /// effects name, group and own latency, in groups/tracks/returns
     /// order. A refresh that reads the same signature again early-outs and
     /// leaves `pdc_comp` untouched.
-    pdc_sig: Vec<(String, String, String, u32)>,
+    pdc_sig: Vec<(String, String, String, u32, bool)>,
     pdc_sig_rate: u32,
     pdc_valid: bool,
     ret_bus: HashMap<String, Vec<f32>>,
@@ -1855,7 +1931,7 @@ pub struct Mixer {
     sc_post: HashMap<String, Vec<f32>>,
     /// Strip ids referenced as a sidechain source, and the bank version
     /// they were collected at.
-    sc_wanted: HashSet<String>,
+    sc_wanted: std::sync::Arc<HashSet<String>>,
     sc_bank: u64,
     /// The private solo-listen output's bare device name; empty is off. Set
     /// through `set_cue` by the mix thread after its collision guard.
@@ -1864,6 +1940,9 @@ pub struct Mixer {
     preview: Option<Preview>,
     preview_buf: Vec<f32>,
     post: Vec<f32>,
+    /// The song's volume and pan lines over this block, one value a frame.
+    auto_vol: Vec<f32>,
+    auto_pan: Vec<f32>,
     /// The clips playing on each track.
     player: crate::clips::Player,
     /// Each track's block from its input to its fader, in track order, so
@@ -2172,7 +2251,7 @@ impl Mixer {
             self.pdc_meas.clear();
             self.pdc_rec.clear();
             self.pdc_rec_buf.clear();
-            self.pdc_target_t = 0;
+            self.pdc_clear_taps();
             self.pdc_warnings = 0;
             self.pdc_lats.clear();
             self.pdc_glat.clear();
@@ -2262,11 +2341,19 @@ impl Mixer {
             self.pdc_comp.clear();
             self.pdc_rec.clear();
             self.pdc_rec_buf.clear();
-            self.pdc_target_t = 0;
+            self.pdc_clear_taps();
             self.pdc_warnings = 0;
             self.pdc_sig.clear();
             self.pdc_valid = false;
         }
+    }
+
+    fn pdc_clear_taps(&mut self) {
+        self.pdc_target_t = 0;
+        self.pdc_target_r = 0;
+        self.pdc_dry.clear();
+        self.pdc_send_pre.clear();
+        self.pdc_send_post.clear();
     }
 
     /// This strip's compensation in ms, for the status readout (0 when off).
@@ -2330,8 +2417,10 @@ impl Mixer {
 
     /// Recompute compensation targets at a stage boundary: tracks align to
     /// the largest track path (a grouped member's path includes its group's
-    /// latency), returns align among themselves, and master/groups get
-    /// none. Off or bypassed is today's behaviour with empty comp maps.
+    /// latency), returns align to the largest return path, and the tracks'
+    /// own sound waits for the returns (`pdc_target_r`). Master and groups
+    /// get none, and a strip set to low delay is left out of all of it.
+    /// Off or bypassed is today's behaviour with empty comp maps.
     ///
     /// Event-driven: every tick re-reads each chain's latency (a cheap
     /// sync version check plus a live atomic read, no allocation) into
@@ -2345,7 +2434,7 @@ impl Mixer {
             self.pdc_delays.clear();
             self.pdc_comp.clear();
             self.pdc_rec.clear();
-            self.pdc_target_t = 0;
+            self.pdc_clear_taps();
             self.pdc_valid = false;
             self.pdc_sig.clear();
             self.pdc_lats.clear();
@@ -2373,21 +2462,21 @@ impl Mixer {
         // Unchanged since the last rebuild? Then the targets and comp map
         // still hold, and touching them would only churn allocations.
         if self.pdc_valid && self.pdc_sig_rate == self.rate && self.pdc_sig.len() == self.pdc_lats.len() {
-            let sig_at = |i: usize, id: &str, effects: &str, group: &str, lat: u32| {
-                self.pdc_sig.get(i).is_some_and(|(a, b, c, l)| a == id && b == effects.trim() && c == group && *l == lat)
+            let sig_at = |i: usize, id: &str, effects: &str, group: &str, lat: u32, low: bool| {
+                self.pdc_sig.get(i).is_some_and(|(a, b, c, l, w)| a == id && b == effects.trim() && c == group && *l == lat && *w == low)
             };
             let mut same = true;
             let mut i = 0;
             for g in &s.groups {
-                same = same && sig_at(i, &g.id, &g.effects, "", self.pdc_lats[i]);
+                same = same && sig_at(i, &g.id, &g.effects, "", self.pdc_lats[i], false);
                 i += 1;
             }
             for t in &s.tracks {
-                same = same && sig_at(i, &t.id, &t.effects, &t.group, self.pdc_lats[i]);
+                same = same && sig_at(i, &t.id, &t.effects, &t.group, self.pdc_lats[i], t.low_delay);
                 i += 1;
             }
             for r in &s.returns {
-                same = same && sig_at(i, &r.id, &r.effects, &r.group, self.pdc_lats[i]);
+                same = same && sig_at(i, &r.id, &r.effects, &r.group, self.pdc_lats[i], r.low_delay);
                 i += 1;
             }
             if same {
@@ -2399,15 +2488,15 @@ impl Mixer {
         {
             let mut i = 0;
             for g in &s.groups {
-                self.pdc_sig.push((g.id.clone(), g.effects.trim().to_string(), String::new(), self.pdc_lats[i]));
+                self.pdc_sig.push((g.id.clone(), g.effects.trim().to_string(), String::new(), self.pdc_lats[i], false));
                 i += 1;
             }
             for t in &s.tracks {
-                self.pdc_sig.push((t.id.clone(), t.effects.trim().to_string(), t.group.clone(), self.pdc_lats[i]));
+                self.pdc_sig.push((t.id.clone(), t.effects.trim().to_string(), t.group.clone(), self.pdc_lats[i], t.low_delay));
                 i += 1;
             }
             for r in &s.returns {
-                self.pdc_sig.push((r.id.clone(), r.effects.trim().to_string(), r.group.clone(), self.pdc_lats[i]));
+                self.pdc_sig.push((r.id.clone(), r.effects.trim().to_string(), r.group.clone(), self.pdc_lats[i], r.low_delay));
                 i += 1;
             }
         }
@@ -2423,11 +2512,17 @@ impl Mixer {
         }
         self.pdc_tpaths.clear();
         for (j, t) in s.tracks.iter().enumerate() {
+            if t.low_delay {
+                continue;
+            }
             let p = path_of(self.pdc_lats[s.groups.len() + j], &t.group, &self.pdc_glat);
             self.pdc_tpaths.push((t.id.clone(), p));
         }
         self.pdc_rpaths.clear();
         for (j, r) in s.returns.iter().enumerate() {
+            if r.low_delay {
+                continue;
+            }
             let p = path_of(self.pdc_lats[s.groups.len() + s.tracks.len() + j], &r.group, &self.pdc_glat);
             self.pdc_rpaths.push((r.id.clone(), p));
         }
@@ -2437,8 +2532,9 @@ impl Mixer {
             applog::warn("routing", format!("delay compensation capped at {PDC_MAX_MS:.0} ms (a chain reports {:.1} ms)", raw_t as f32 * 1000.0 / self.rate.max(1) as f32));
         }
         let (tt, tcomps) = pdc_targets(&self.pdc_tpaths, cap);
-        let (_, rcomps) = pdc_targets(&self.pdc_rpaths, cap);
+        let (tr, rcomps) = pdc_targets(&self.pdc_rpaths, cap);
         self.pdc_target_t = tt;
+        self.pdc_target_r = tr;
         // Update the comp map in place: drop gone strips, set the rest
         // without re-inserting owned keys that are already there.
         self.pdc_comp.retain(|k, _| tcomps.iter().any(|(id, _)| id == k) || rcomps.iter().any(|(id, _)| id == k));
@@ -2503,6 +2599,9 @@ impl Mixer {
         self.pdc_comp.retain(|k, _| ids.contains(k));
         self.pdc_meas.retain(|k, _| ids.contains(k));
         self.pdc_rec.retain(|k, _| ids.contains(k));
+        self.pdc_dry.retain(|k, _| ids.contains(k));
+        self.pdc_send_pre.retain(|k, _| ids.contains(k));
+        self.pdc_send_post.retain(|k, _| ids.contains(k));
         // A deleted strip's send glides into a return would otherwise live
         // in every surviving glide forever; drop sends to dead returns.
         let ret_ids: HashSet<&str> = s.returns.iter().map(|r| r.id.as_str()).collect();
@@ -2911,18 +3010,45 @@ impl Mixer {
             let in_solo_grp = !t.group.is_empty() && solo_g.contains(&t.group.as_str());
             let on = (t.monitor || k.clip_on) && !t.mute && !(solo_t && !t.solo && !in_solo_grp && !cue_active) && !(any_gsolo && !in_solo_grp);
             // Arrangement automation rides the fader while the song plays.
-            let (av, ap) = self.player.arr.auto(&t.id);
-            let (vol, pan) = (av.unwrap_or(t.volume), ap.unwrap_or(t.pan));
-            let g = Self::glide(&mut self.glides, &t.id, if on { vol } else { 0.0 }, pan);
-            let pk = fader(&k.buf, &mut self.post, &mut g.vol, if on { vol } else { 0.0 }, &mut g.pan, pan);
+            // With compensation on, the sound at this fader left the song some
+            // samples ago: its line is read at that same moment.
+            let late = if self.pdc_valid { self.pdc_lat.get(&t.id).copied().unwrap_or(0) + if t.is_midi() { 0 } else { self.pdc_comp.get(&t.id).copied().unwrap_or(0) } } else { 0 };
+            let (av, ap) = self.player.arr.auto(&t.id, k.buf.len() / 2, late, &mut self.auto_vol, &mut self.auto_pan);
+            let (vol, pan) = (if on { t.volume } else { 0.0 }, t.pan);
+            // Off is off, whatever the song's line says.
+            let vols = (av && on).then_some(&self.auto_vol[..]);
+            let pans = ap.then_some(&self.auto_pan[..]);
+            let first = |line: Option<&[f32]>, own: f32| line.and_then(|l| l.first().copied()).unwrap_or(own);
+            let g = Self::glide(&mut self.glides, &t.id, first(vols, vol), first(pans, pan));
+            let pk = if vols.is_some() || pans.is_some() {
+                fader_along(&k.buf, &mut self.post, &mut g.vol, vols, vol, &mut g.pan, pans, pan)
+            } else {
+                fader(&k.buf, &mut self.post, &mut g.vol, vol, &mut g.pan, pan)
+            };
             Self::sc_tap(&self.sc_wanted, &mut self.sc_post, &t.id, &self.post);
             g.peak = [g.peak[0].max(pk[0]), g.peak[1].max(pk[1])];
+            g.loud.push(self.rate, &self.post);
             Preview::tap(&self.preview, &t.id, &self.post, &mut self.preview_buf);
             // The cue tap takes the same post-fader block the main path gets,
             // so the private listen hears the track as the stream does. A
             // strip being previewed is heard through the preview instead.
             if cue_active && (t.solo || in_solo_grp) && (t.monitor || k.clip_on) && !t.mute && !Preview::covers(&self.preview, &t.id, &t.group) {
                 add(&self.post, &mut self.cue_bus);
+            }
+            // What the sends read. A member of a slow group gives its sends the
+            // group's delay too, since they leave before the group's effects.
+            let hold = self.pdc_on && !t.low_delay && !t.is_midi();
+            let pdc_ring = (PDC_MAX_MS / 1000.0 * rate as f32) as usize + 1;
+            let glat = if hold && !t.group.is_empty() && !t.sends.is_empty() { self.pdc_glat.iter().find(|(id, _)| *id == t.group).map_or(0, |(_, l)| *l as usize) } else { 0 };
+            let late_sends = glat > 0 || self.pdc_send_post.contains_key(&t.id) || self.pdc_send_pre.contains_key(&t.id);
+            if late_sends {
+                // Before-fader sound in the first half, after-fader in the second.
+                self.pdc_send_buf.clear();
+                self.pdc_send_buf.extend_from_slice(&k.buf);
+                self.pdc_send_buf.extend_from_slice(&self.post);
+                let (pre, post) = self.pdc_send_buf.split_at_mut(k.buf.len());
+                Delay::run_samples_smooth(&mut self.pdc_send_pre, &t.id, glat, pdc_ring, pre, PDC_RAMP_FRAMES);
+                Delay::run_samples_smooth(&mut self.pdc_send_post, &t.id, glat, pdc_ring, post, PDC_RAMP_FRAMES);
             }
             for (rid, snd) in &t.sends {
                 let Some(bus) = self.ret_bus.get_mut(rid) else { continue };
@@ -2931,8 +3057,17 @@ impl Mixer {
                     g.sends.insert(rid.clone(), want);
                 }
                 let cur = g.sends.get_mut(rid).unwrap();
-                let src = if snd.pre { &k.buf } else { &self.post };
+                let src = match (late_sends, snd.pre) {
+                    (false, true) => &k.buf[..],
+                    (false, false) => &self.post[..],
+                    (true, true) => &self.pdc_send_buf[..k.buf.len()],
+                    (true, false) => &self.pdc_send_buf[k.buf.len()..],
+                };
                 add_at(src, bus, cur, want);
+            }
+            if self.pdc_on {
+                let wait = if hold { self.pdc_target_r as usize } else { 0 };
+                Delay::run_samples_smooth(&mut self.pdc_dry, &t.id, wait, pdc_ring, &mut self.post, PDC_RAMP_FRAMES);
             }
             if !t.group.is_empty() {
                 // Through its group strip instead of its own output; sends
@@ -2992,6 +3127,7 @@ impl Mixer {
             let pk = fader(&bus, &mut self.post, &mut g.vol, if on { r.volume } else { 0.0 }, &mut g.pan, r.pan);
             Self::sc_tap(&self.sc_wanted, &mut self.sc_post, &r.id, &self.post);
             g.peak = [g.peak[0].max(pk[0]), g.peak[1].max(pk[1])];
+            g.loud.push(self.rate, &self.post);
             Preview::tap(&self.preview, &r.id, &self.post, &mut self.preview_buf);
             if cue_active && (r.solo || in_solo_grp) && !r.mute && !Preview::covers(&self.preview, &r.id, &r.group) {
                 add(&self.post, &mut self.cue_bus);
@@ -3031,6 +3167,7 @@ impl Mixer {
             let gl = Self::glide(&mut self.glides, &g.id, if on { g.volume } else { 0.0 }, g.pan);
             let pk = fader(&bus, &mut self.post, &mut gl.vol, if on { g.volume } else { 0.0 }, &mut gl.pan, g.pan);
             gl.peak = [gl.peak[0].max(pk[0]), gl.peak[1].max(pk[1])];
+            gl.loud.push(self.rate, &self.post);
             Preview::tap(&self.preview, &g.id, &self.post, &mut self.preview_buf);
             match dest(&g.to) {
                 Some(Dest::Master) => add(&self.post, &mut self.master_bus),
@@ -3058,6 +3195,7 @@ impl Mixer {
         Self::sc_tap(&self.sc_wanted, &mut self.sc_post, MASTER, &self.post);
         Preview::tap(&self.preview, MASTER, &self.post, &mut self.preview_buf);
         g.peak = [g.peak[0].max(pk[0]), g.peak[1].max(pk[1])];
+        g.loud.push(self.rate, &self.post);
         if !bare(&m.to).is_empty() {
             out(bare(&m.to), &self.post);
         }
@@ -3083,6 +3221,10 @@ impl Mixer {
             }
             None => [0.0, 0.0],
         }
+    }
+
+    fn loud(&self, id: &str) -> f32 {
+        self.glides.get(id).map_or(etcher_fx::measure::QUIET, |g| g.loud.lufs())
     }
 
     /// A strip's chain meters into `out`; false (and `out` untouched) when it has none.
@@ -3178,6 +3320,9 @@ fn suffix(name: &str) -> &str {
     }
 }
 
+/// Marks a return's own recording device in the list of open outputs.
+const RECORDING: &str = "recording:";
+
 /// Would listening to `endpoint` hear what Etcher plays into `outputs`?
 fn loops_back(endpoint: &str, loopback: bool, outputs: &[String]) -> bool {
     if endpoint.is_empty() {
@@ -3185,6 +3330,11 @@ fn loops_back(endpoint: &str, loopback: bool, outputs: &[String]) -> bool {
     }
     if loopback {
         return outputs.iter().any(|o| o.eq_ignore_ascii_case(endpoint));
+    }
+    // A return's own recording device. A track's playback device may have the
+    // very same name without being its other end, hence the mark.
+    if outputs.iter().filter_map(|o| o.strip_prefix(RECORDING)).any(|o| o.eq_ignore_ascii_case(endpoint)) {
+        return true;
     }
     // Etcher writes an input's ring straight, and names that output after the
     // input itself, so the same name on both ends is the loop.
@@ -3221,10 +3371,11 @@ fn is_cable(sx: &str) -> bool {
     l.contains("virtual cable") || l.contains("vb-audio")
 }
 
-/// Where a track's sound comes in: a Windows device or app, or the ASIO driver.
+/// Where a track's sound comes in: a Windows device or app, the ASIO driver, or the track's own device.
 enum Cap {
     Wasapi(Capture),
     Asio(asio::InPort),
+    Own(own::Listen),
 }
 
 impl Cap {
@@ -3232,6 +3383,7 @@ impl Cap {
         match self {
             Cap::Wasapi(c) => c.channels,
             Cap::Asio(p) => p.channels,
+            Cap::Own(_) => own::CHANNELS,
         }
     }
 
@@ -3239,6 +3391,7 @@ impl Cap {
         match self {
             Cap::Wasapi(c) => c.rate,
             Cap::Asio(p) => p.rate,
+            Cap::Own(_) => own::RATE,
         }
     }
 
@@ -3246,6 +3399,8 @@ impl Cap {
         match self {
             Cap::Wasapi(c) => c.drain(out).map_err(|e| e.to_string()),
             Cap::Asio(p) => p.drain(out),
+            // read when its sound is needed, see `Input::deal_own`
+            Cap::Own(_) => Ok(0),
         }
     }
 
@@ -3266,14 +3421,29 @@ enum Ren {
     Asio(asio::OutPort),
     /// Straight into an Etcher Virtual Input's ring, no playing device.
     Ring(crate::ringfeed::RingFeed),
+    /// The return's own recording device.
+    Own(own::Feed),
+    #[cfg(test)]
+    Test(bench::TestPort),
 }
 
 impl Ren {
+    /// The rate the ASIO driver runs at right now; None for anything else.
+    fn driver_rate(&self) -> Option<u32> {
+        match self {
+            Ren::Asio(p) => Some(p.driver_rate()),
+            _ => None,
+        }
+    }
+
     fn channels(&self) -> u16 {
         match self {
             Ren::Wasapi(r) => r.channels,
             Ren::Asio(p) => p.channels,
             Ren::Ring(_) => crate::ringfeed::CHANNELS,
+            Ren::Own(_) => own::CHANNELS,
+            #[cfg(test)]
+            Ren::Test(_) => 2,
         }
     }
 
@@ -3282,6 +3452,9 @@ impl Ren {
             Ren::Wasapi(r) => r.rate,
             Ren::Asio(p) => p.rate,
             Ren::Ring(_) => crate::ringfeed::RATE,
+            Ren::Own(_) => own::RATE,
+            #[cfg(test)]
+            Ren::Test(_) => 48_000,
         }
     }
 
@@ -3290,6 +3463,9 @@ impl Ren {
             Ren::Wasapi(r) => r.queued().map_err(|e| e.to_string()),
             Ren::Asio(p) => p.queued(),
             Ren::Ring(f) => f.queued(),
+            Ren::Own(_) => Err("The device host keeps this one's pace".into()),
+            #[cfg(test)]
+            Ren::Test(p) => p.queued(),
         }
     }
 
@@ -3310,6 +3486,9 @@ impl Ren {
             Ren::Wasapi(r) => r.write(data).map_err(|e| e.to_string()),
             Ren::Asio(p) => p.write(data),
             Ren::Ring(f) => f.write(data),
+            Ren::Own(f) => Ok(f.write(data)),
+            #[cfg(test)]
+            Ren::Test(p) => p.write(data),
         }
     }
 
@@ -3319,7 +3498,10 @@ impl Ren {
                 let _ = r.stop();
             }
             Ren::Ring(f) => f.stop(),
+            Ren::Own(f) => f.stop(),
             Ren::Asio(_) => {}
+            #[cfg(test)]
+            Ren::Test(_) => {}
         }
     }
 
@@ -3365,6 +3547,10 @@ struct Input {
     /// `tmp` after resampling.
     shaped: Vec<f32>,
     next_try: Instant,
+    /// The request under way with the opener, if any.
+    asked: Option<u64>,
+    /// Where a closed port goes; None closes it right here.
+    lanes: Option<open::Lanes>,
     state: &'static str,
     detail: String,
 }
@@ -3555,6 +3741,8 @@ impl Input {
             tmp: Vec::new(),
             shaped: Vec::new(),
             next_try: Instant::now(),
+            asked: None,
+            lanes: None,
             state: "waiting",
             detail: "Starting".into(),
         }
@@ -3562,7 +3750,10 @@ impl Input {
 
     fn close(&mut self) {
         if let Some(c) = self.cap.take() {
-            c.stop();
+            match &self.lanes {
+                Some(l) => l.let_in(c),
+                None => c.stop(),
+            }
         }
         self.queue.clear();
         self.primed = false;
@@ -3570,48 +3761,9 @@ impl Input {
         self.edge = Edge::default();
     }
 
-    fn open(&mut self, rate: u32, outputs: &[String]) {
-        let r: Result<(Cap, String, bool), String> = match &self.spec {
-            SourceSpec::Device { device } if device.starts_with("etcher:") => {
-                vdev::resolve(&device["etcher:".len()..], Kind::Output).and_then(|ep| {
-                    if loops_back(&ep.name, true, outputs) {
-                        return Err(format!("Etcher already plays into {}, so listening to it would echo", ep.desc));
-                    }
-                    let cap = wasapi::device_by_id(&ep.id).and_then(|d| wasapi::open_etcher_loopback(&d)).map_err(|e| e.to_string())?;
-                    Ok((Cap::Wasapi(cap), ep.name, true))
-                })
-            }
-            SourceSpec::Device { device } if asio::is_asio(device) => asio::open_input(device).map(|p| {
-                let name = p.name.clone();
-                (Cap::Asio(p), name, false)
-            }),
-            SourceSpec::Device { device } => match wasapi::find_device(device, Flow::Render) {
-                Ok((ep, dev)) => {
-                    if loops_back(&ep.name, true, outputs) {
-                        Err(format!("Etcher plays into {}, so listening to it would echo forever", router::short(&ep.name)))
-                    } else {
-                        wasapi::open_device_loopback(&dev).map(|c| (Cap::Wasapi(c), ep.name, true)).map_err(|e| e.to_string())
-                    }
-                }
-                // An ambiguous playing name must not fall through to a
-                // capture guess with the same name.
-                Err(e) if e.to_string().contains("matches more than one") => Err(e.to_string()),
-                Err(_) => match wasapi::find_device(device, Flow::Capture) {
-                    Ok((ep, dev)) => {
-                        if loops_back(&ep.name, false, outputs) {
-                            Err(format!("Etcher plays into the other end of {}, so it would echo forever", router::short(&ep.name)))
-                        } else {
-                            wasapi::open_capture(&dev).map(|c| (Cap::Wasapi(c), ep.name, false)).map_err(|e| e.to_string())
-                        }
-                    }
-                    Err(_) => Err(format!("No device called \"{device}\"")),
-                },
-            },
-            SourceSpec::Process { process } => match procs::pid_of(process) {
-                Some(pid) => wasapi::open_process_loopback(pid).map(|c| (Cap::Wasapi(c), String::new(), false)).map_err(|e| e.to_string()),
-                None => Err(format!("{} isn't open", procs::friendly(process))),
-            },
-        };
+    /// Take in what the opener found.
+    fn land(&mut self, r: Result<(Cap, String, bool), String>, rate: u32) {
+        self.asked = None;
         match r {
             Ok((cap, endpoint, loopback)) => {
                 self.ch = cap.channels().max(1) as usize;
@@ -3671,8 +3823,52 @@ impl Input {
     fn take(&mut self, n: usize, pace: Pace, g: &mut Glitches) {
         self.block.clear();
         self.block.resize(n * self.ch, 0.0);
-        if self.cap.is_some() {
-            self.deal(n, pace, g);
+        match self.cap {
+            Some(Cap::Own(_)) => self.deal_own(n, g),
+            Some(_) => self.deal(n, pace, g),
+            None => {}
+        }
+    }
+
+    /// The part of `take` for the track's own device. The device host keeps its
+    /// clock in step with what is read here, so nothing is dropped or stretched.
+    fn deal_own(&mut self, n: usize, g: &mut Glitches) {
+        let Some(Cap::Own(own)) = self.cap.as_ref() else { return };
+        let ch = self.ch;
+        match self.rs.as_mut() {
+            Some(rs) if self.rate != self.mix_rate => {
+                for _ in 0..4 {
+                    let short = n.saturating_sub(self.queue.len() / ch);
+                    if short == 0 {
+                        break;
+                    }
+                    let frames = (short * self.rate as usize).div_ceil(self.mix_rate as usize) + 1;
+                    self.tmp.clear();
+                    self.tmp.resize(frames * ch, 0.0);
+                    let k = own.fill(&mut self.tmp);
+                    self.edge.shape(&mut self.tmp, ch, k);
+                    self.shaped.clear();
+                    rs.run_into(&self.tmp, &mut self.shaped);
+                    self.queue.extend(self.shaped.drain(..));
+                }
+                let have = self.queue.len().min(n * ch);
+                for (d, s) in self.block.iter_mut().zip(self.queue.drain(..have)) {
+                    *d = s;
+                }
+            }
+            _ => {
+                let k = own.fill(&mut self.block);
+                self.edge.shape(&mut self.block, ch, k);
+            }
+        }
+        g.in_gaps += own.new_gaps();
+    }
+
+    /// Frames waiting to be heard.
+    fn waiting(&self) -> usize {
+        match &self.cap {
+            Some(Cap::Own(own)) => own.waiting(),
+            _ => self.queue.len() / self.ch.max(1),
         }
     }
 
@@ -3748,6 +3944,10 @@ struct Output {
     /// Written names that landed on this one output (aliases of one device).
     aliases: Vec<String>,
     next_try: Instant,
+    /// The request under way with the opener, if any.
+    asked: Option<u64>,
+    /// Where a closed port goes; None closes it right here.
+    lanes: Option<open::Lanes>,
     state: &'static str,
     detail: String,
 }
@@ -3769,6 +3969,8 @@ impl Output {
             routed: false,
             aliases: vec![want.to_lowercase()],
             next_try: Instant::now(),
+            asked: None,
+            lanes: None,
             state: "waiting",
             detail: "Starting".into(),
         }
@@ -3780,27 +3982,9 @@ impl Output {
         self.aliases.iter().any(|a| a == lower) || self.want.eq_ignore_ascii_case(dev) || self.name.eq_ignore_ascii_case(dev)
     }
 
-    fn open(&mut self, rate: u32) -> bool {
-        // Strip the optional "device:" prefix so a bare endpoint name reaches find_device.
-        let want = bare(&self.want);
-        let opened: Result<(String, Ren), String> = if let Some(key) = want.strip_prefix("etcher:") {
-            vdev::resolve(key, Kind::Input).and_then(|ep| {
-                let n = ep.slot.map(|s| s.n).ok_or("This Etcher device has no number")?;
-                Ok((ep.name, Ren::Ring(crate::ringfeed::RingFeed::open(n)?)))
-            })
-        } else if let Some(n) = vdev::parse_slot(want.split(" (").next().unwrap_or(want)).filter(|s| s.kind != Kind::Output).map(|s| s.n) {
-            // "Etcher Feed N" (older setups) and "Etcher Virtual Input N" both mean Input N's ring.
-            crate::ringfeed::RingFeed::open(n).map(|f| (vdev::canonical(vdev::Slot { kind: Kind::Input, n }), Ren::Ring(f)))
-        } else if asio::is_asio(want) {
-            asio::open_output(want).map(|p| (p.name.clone(), Ren::Asio(p)))
-        } else {
-            let found = if want.eq_ignore_ascii_case("default") {
-                wasapi::default_device(Flow::Render).map_err(|_| "No default playing device".to_string())
-            } else {
-                wasapi::find_device(want, Flow::Render).map_err(|e| e.to_string())
-            };
-            found.and_then(|(ep, dev)| wasapi::open_render(&dev).map(|r| (ep.name, Ren::Wasapi(r))).map_err(|e| e.to_string()))
-        };
+    /// Take in what the opener found.
+    fn land(&mut self, opened: Result<(String, Ren), String>, rate: u32) {
+        self.asked = None;
         match opened {
             Ok((name, r)) => {
                 self.rs = Some(Resampler::new(rate, r.rate(), 2));
@@ -3825,19 +4009,20 @@ impl Output {
                 self.name = name;
                 self.render = Some(r);
                 self.queue.clear();
-                true
             }
             Err(e) => {
                 self.state = "error";
                 self.detail = e;
-                false
             }
         }
     }
 
     fn close(&mut self) {
         if let Some(r) = self.render.take() {
-            r.stop();
+            match &self.lanes {
+                Some(l) => l.let_out(r),
+                None => r.stop(),
+            }
         }
         self.queue.clear();
     }
@@ -3851,6 +4036,15 @@ impl Output {
         let r = self.render.as_ref()?;
         let q = r.queued().ok()? as usize;
         Some((q + self.queue.len() / self.ch(), r.rate()))
+    }
+
+    /// Frames that may wait on our side of a device with its own clock. Etcher's own devices take every block at
+    /// once and look after the wait themselves, so nothing sent to them is ever cut.
+    fn keep(&self, target_ms: usize) -> usize {
+        match self.render {
+            Some(Ren::Own(_)) => usize::MAX,
+            _ => self.backlog().map_or(0, |(_, rate)| rate as usize * (target_ms * 2 + 20) / 1000),
+        }
     }
 
     /// Send this tick's bus to the device. Returns false when the device went away.
@@ -4098,6 +4292,10 @@ pub fn run_until(first: Session, ctl: &Ctl, bank: &Bank) -> Result<(), String> {
     let mut rate = rate_of(&s);
     // Looks for missing devices and apps off this thread; stops with the mixer.
     let probe = probe::Probe::start();
+    // Opens and closes devices off this thread.
+    let mut opener = open::Opener::start();
+    // Windows' default playing device as last looked up (None: not yet).
+    let mut default_out: Option<Option<String>> = None;
     let mut mixer = Mixer::new(rate);
     mixer.set_workers(pool::default_workers());
     let mut inputs: HashMap<String, Input> = HashMap::new();
@@ -4118,6 +4316,7 @@ pub fn run_until(first: Session, ctl: &Ctl, bank: &Bank) -> Result<(), String> {
     let mut cue_blocked_prev = false;
     let mut cue_prev_wanted = String::new();
     let mut cue_dirty = true;
+    let mut cue_check = false;
     let mut wall = Instant::now();
     let mut wall_acc = 0f64;
     let mut last_pub = Instant::now() - Duration::from_secs(1);
@@ -4163,8 +4362,12 @@ pub fn run_until(first: Session, ctl: &Ctl, bank: &Bank) -> Result<(), String> {
         if let Ok(mut p) = ctl.pending.try_lock() {
             if let Some(next) = p.take() {
                 if next.master.to != s.master.to {
-                    let r = rate_of(&next);
-                    reclock_to(&mut mixer, &mut inputs, &mut outputs, &mut rate, r, now);
+                    // A device still to open brings its rate when it lands.
+                    let to = bare(&next.master.to);
+                    let r = if to.is_empty() { Some(48_000) } else { output_key_of(&outputs, to).and_then(|k| outputs[&k].render.as_ref().map(Ren::rate)) };
+                    if let Some(r) = r {
+                        reclock_to(&mut mixer, &mut inputs, &mut outputs, &mut rate, r, now);
+                    }
                 }
                 s = next;
                 graph = true;
@@ -4173,8 +4376,10 @@ pub fn run_until(first: Session, ctl: &Ctl, bank: &Bank) -> Result<(), String> {
         }
         // The driver itself may have changed rate under the engine (its own
         // settings, another app): follow it instead of resampling forever.
-        if asio::is_asio(bare(&s.master.to)) {
-            if let Some(driver_rate) = asio::running_rate(&s.master.to) {
+        // Read from the open port, so no lock is shared with whoever starts,
+        // looks up or changes the driver. (`master_key` is stale under `graph`.)
+        if !graph {
+            if let Some(driver_rate) = outputs.get(&master_key).and_then(|o| o.render.as_ref()).and_then(Ren::driver_rate) {
                 reclock_to(&mut mixer, &mut inputs, &mut outputs, &mut rate, driver_rate, now);
             }
         }
@@ -4203,17 +4408,67 @@ pub fn run_until(first: Session, ctl: &Ctl, bank: &Bank) -> Result<(), String> {
                 mixer.set_preview(p);
             }
         }
+        while let Some(l) = opener.landed() {
+            match l {
+                open::Landed::Default(name) => {
+                    if default_out.as_ref() != Some(&name) {
+                        default_out = Some(name);
+                        cue_check = true;
+                    }
+                }
+                open::Landed::Out { key, id, got } => {
+                    if outputs.get(&key).and_then(|o| o.asked) != Some(id) {
+                        if let Ok((_, r)) = got {
+                            opener.lanes.let_out(r);
+                        }
+                        continue;
+                    }
+                    // Only the master output's rate moves the engine: a secondary
+                    // device at another rate is resampled.
+                    if let Ok((_, r)) = &got {
+                        if output_key_of(&outputs, bare(&s.master.to)).as_deref() == Some(key.as_str()) {
+                            reclock_to(&mut mixer, &mut inputs, &mut outputs, &mut rate, r.rate(), now);
+                        }
+                    }
+                    if let Some(o) = outputs.get_mut(&key) {
+                        o.land(got, rate);
+                        ports_changed = true;
+                    }
+                }
+                open::Landed::In { key, id, got } => match inputs.get_mut(&key).filter(|i| i.asked == Some(id)) {
+                    Some(i) => {
+                        i.land(got, rate);
+                        // The echo guard below looks again: an output may
+                        // have opened meanwhile.
+                        ports_changed = true;
+                    }
+                    None => {
+                        if let Ok((c, ..)) = got {
+                            opener.lanes.let_in(c);
+                        }
+                    }
+                },
+            }
+        }
         if cue_dirty {
             cue_dirty = false;
+            cue_check = true;
+            if !cue_wanted.is_empty() {
+                opener.ask_default();
+            }
+        }
+        if cue_check {
+            cue_check = false;
             // Outputs sum per device name, so a cue device the session already
             // plays into (master included, or a routing-graph output) would
             // put the private solo on air. Pause cue while it collides; one
             // warning per change into that state, and the graph rebuild
             // below opens or closes the output. "default" is resolved to
-            // its real endpoint name here (only on a change, never per
-            // block), and already-open endpoints count under their real
+            // its real endpoint name by the opener (asked on a change; the
+            // guard runs again when a new name lands, and cue waits for the
+            // first one), and already-open endpoints count under their real
             // names, so an alias on either side cannot slip the solo out.
-            let default_name = wasapi::default_device(Flow::Render).map(|(ep, _)| ep.name).ok();
+            let default_name = default_out.clone().flatten();
             let (_, graph_outs) = crate::routing_live::Table::devices(&s.routing);
             let wanted_outs: HashSet<String> = s.outputs().iter().map(|o| output_key(o)).chain(graph_outs.iter().map(|o| output_key(o))).collect();
             let extra: Vec<String> = outputs.values().filter(|o| o.render.is_some() && wanted_outs.contains(&output_key(&o.want))).map(|o| o.name.clone()).filter(|n| !n.is_empty()).collect();
@@ -4223,7 +4478,7 @@ pub fn run_until(first: Session, ctl: &Ctl, bank: &Bank) -> Result<(), String> {
             }
             cue_blocked_prev = blocked;
             cue_prev_wanted.clone_from(&cue_wanted);
-            let live = if blocked { String::new() } else { cue_wanted.clone() };
+            let live = if blocked || default_out.is_none() { String::new() } else { cue_wanted.clone() };
             if live != cue_live {
                 cue_live = live;
                 mixer.set_cue(&cue_live);
@@ -4252,7 +4507,7 @@ pub fn run_until(first: Session, ctl: &Ctl, bank: &Bank) -> Result<(), String> {
                 keep
             });
             for f in s.tracks.iter().filter_map(|t| t.from.as_ref()).chain(graph_in.iter()) {
-                inputs.entry(source_key(f)).or_insert_with(|| Input::new(f.clone()));
+                inputs.entry(source_key(f)).or_insert_with(|| Input { lanes: Some(opener.lanes.clone()), ..Input::new(f.clone()) });
             }
             let mut all_out = s.outputs();
             for d in graph_out {
@@ -4296,7 +4551,7 @@ pub fn run_until(first: Session, ctl: &Ctl, bank: &Bank) -> Result<(), String> {
                 keep
             });
             for (key, rep, aliases) in grouped {
-                let o = outputs.entry(key).or_insert_with(|| Output::new(&rep));
+                let o = outputs.entry(key).or_insert_with(|| Output { lanes: Some(opener.lanes.clone()), ..Output::new(&rep) });
                 o.aliases = aliases;
             }
             ports_changed = true;
@@ -4309,16 +4564,11 @@ pub fn run_until(first: Session, ctl: &Ctl, bank: &Bank) -> Result<(), String> {
             }
         }
 
-        // Open what is waiting.
+        // Ask for what is waiting; it lands above in a later pass.
         // A missing device is looked for by the probe helper, never here: walking
         // Windows' device list on this thread made a click on every retry.
-        let mut port_rate: Option<u32> = None;
-        // Only the master output's rate moves the engine: a secondary
-        // device at another rate is resampled, as before, and the ASIO
-        // poll above already follows a driver-side change.
-        let master_open_key = output_key_of(&outputs, bare(&s.master.to));
         for (key, o) in outputs.iter_mut() {
-            if o.render.is_none() && now >= o.next_try {
+            if o.render.is_none() && o.asked.is_none() && now >= o.next_try {
                 o.next_try = now + RETRY;
                 let need = probe::Need::for_output(bare(&o.want));
                 match need.as_ref().map(|n| probe.check(n)) {
@@ -4331,23 +4581,20 @@ pub fn run_until(first: Session, ctl: &Ctl, bank: &Bank) -> Result<(), String> {
                         if let Some(n) = need.as_ref() {
                             probe.tried(n);
                         }
-                        if o.open(rate) {
-                            ports_changed = true;
-                            if port_rate.is_none() && master_open_key.as_deref() == Some(key.as_str()) {
-                                if let Some(r) = o.render.as_ref().map(|r| r.rate()) {
-                                    if r != rate {
-                                        port_rate = Some(r);
-                                    }
-                                }
-                            }
-                        }
+                        o.asked = Some(opener.open_out(key, bare(&o.want)));
                     }
                 }
             }
         }
         if ports_changed {
             ports_changed = false;
-            open_outs = outputs.values().filter(|o| o.render.is_some()).map(|o| o.name.clone()).collect();
+            open_outs = outputs
+                .values()
+                .filter_map(|o| match o.render.as_ref()? {
+                    Ren::Own(_) => Some(format!("{RECORDING}{}", o.name)),
+                    _ => Some(o.name.clone()),
+                })
+                .collect();
             // Which output sets the pace changes only with the ports.
             match output_key_of(&outputs, bare(&s.master.to)) {
                 Some(k) => master_key = k,
@@ -4360,7 +4607,8 @@ pub fn run_until(first: Session, ctl: &Ctl, bank: &Bank) -> Result<(), String> {
                 Some(master_key.clone())
             } else {
                 let mut ks: Vec<&String> = outputs.iter().filter(|(_, o)| o.render.is_some()).map(|(k, _)| k).collect();
-                ks.sort();
+                // a return's own device keeps no pace, so any other goes first
+                ks.sort_by_key(|k| (matches!(outputs[*k].render, Some(Ren::Own(_))), *k));
                 ks.first().map(|k| (*k).clone())
             };
             // An output that opened after an input can close the loop.
@@ -4373,8 +4621,8 @@ pub fn run_until(first: Session, ctl: &Ctl, bank: &Bank) -> Result<(), String> {
                 }
             }
         }
-        for i in inputs.values_mut() {
-            if i.cap.is_none() && now >= i.next_try {
+        for (key, i) in inputs.iter_mut() {
+            if i.cap.is_none() && i.asked.is_none() && now >= i.next_try {
                 i.next_try = now + RETRY;
                 let need = probe::Need::for_source(&i.spec);
                 match need.as_ref().map(|n| probe.check(n)) {
@@ -4389,14 +4637,10 @@ pub fn run_until(first: Session, ctl: &Ctl, bank: &Bank) -> Result<(), String> {
                         if let Some(n) = need.as_ref() {
                             probe.tried(n);
                         }
-                        i.open(rate, &open_outs);
+                        i.asked = Some(opener.open_in(key, &i.spec, &open_outs));
                     }
                 }
             }
-        }
-        // The master output (re)opened at another rate: the engine follows it.
-        if let Some(want) = port_rate {
-            reclock_to(&mut mixer, &mut inputs, &mut outputs, &mut rate, want, now);
         }
         let tick_start = Instant::now();
 
@@ -4598,7 +4842,7 @@ pub fn run_until(first: Session, ctl: &Ctl, bank: &Bank) -> Result<(), String> {
                 let step = clock_block.and(o.render.as_ref().and_then(|r| r.asio_block()));
                 let keep = match step {
                     Some(b) => b * (in_hand + 1),
-                    None => o.backlog().map(|(_, r)| r as usize * (target_ms * 2 + 20) / 1000).unwrap_or(0),
+                    None => o.keep(target_ms as usize),
                 };
                 if !o.flush(keep, step.is_some(), clock_key.as_ref() == Some(key), &mut g) {
                     applog::info("routing", format!("{} went away, trying again", router::short(&o.name)));
@@ -4648,8 +4892,8 @@ pub fn run_until(first: Session, ctl: &Ctl, bank: &Bank) -> Result<(), String> {
             // the input term is the lockstep ASIO inputs only: a Windows
             // input's prime sits in `in_wait_ms` instead of masking the
             // cushion `delay_ms` is meant to prove.
-            let pdc_frames = if mixer.pdc_on { mixer.pdc_target_t } else { 0 };
-            let (delay_ms, in_wait_ms, out_ahead_ms) = delay_ms_parts(inputs.values().filter_map(|i| i.cap.as_ref().map(|c| (c.is_asio(), i.queue.len() / i.ch.max(1)))), clock_block.is_some(), ahead_out, pdc_frames, rate);
+            let pdc_frames = if mixer.pdc_on { mixer.pdc_target_t + mixer.pdc_target_r } else { 0 };
+            let (delay_ms, in_wait_ms, out_ahead_ms) = delay_ms_parts(inputs.values().filter_map(|i| i.cap.as_ref().map(|c| (c.is_asio(), i.waiting()))), clock_block.is_some(), ahead_out, pdc_frames, rate);
             l.delay_ms = delay_ms;
             l.arr = mixer.arr_live();
             l.in_wait_ms = in_wait_ms;
@@ -4696,6 +4940,7 @@ pub fn run_until(first: Session, ctl: &Ctl, bank: &Bank) -> Result<(), String> {
                     st.state = state;
                 }
                 st.peak = mixer.take_peak(&t.id);
+                st.loud = mixer.loud(&t.id);
                 strip_fx(&mut mixer, &t.id, &t.effects, &mut st.fx);
                 put_comp(st, &mixer, &t.id);
                 st.rec = takes.get(&t.id).map(|k| k.frames as f64 / rate as f64);
@@ -4717,6 +4962,7 @@ pub fn run_until(first: Session, ctl: &Ctl, bank: &Bank) -> Result<(), String> {
                 put(&mut st.detail, detail);
                 st.clip = None;
                 st.peak = mixer.take_peak(&r.id);
+                st.loud = mixer.loud(&r.id);
                 strip_fx(&mut mixer, &r.id, &r.effects, &mut st.fx);
                 put_comp(st, &mixer, &r.id);
                 st.rec = takes.get(&r.id).map(|k| k.frames as f64 / rate as f64);
@@ -4738,6 +4984,7 @@ pub fn run_until(first: Session, ctl: &Ctl, bank: &Bank) -> Result<(), String> {
                 put(&mut st.detail, detail);
                 st.clip = None;
                 st.peak = mixer.take_peak(&g.id);
+                st.loud = mixer.loud(&g.id);
                 strip_fx(&mut mixer, &g.id, &g.effects, &mut st.fx);
                 put_comp(st, &mixer, &g.id);
                 st.rec = takes.get(&g.id).map(|k| k.frames as f64 / rate as f64);
@@ -4754,6 +5001,7 @@ pub fn run_until(first: Session, ctl: &Ctl, bank: &Bank) -> Result<(), String> {
             put(&mut st.detail, detail);
             st.clip = None;
             st.peak = mixer.take_peak(MASTER);
+            st.loud = mixer.loud(MASTER);
             strip_fx(&mut mixer, MASTER, &s.master.effects, &mut st.fx);
             put_comp(st, &mixer, MASTER);
             st.rec = takes.get(MASTER).map(|k| k.frames as f64 / rate as f64);
@@ -4790,6 +5038,8 @@ pub fn run_until(first: Session, ctl: &Ctl, bank: &Bank) -> Result<(), String> {
             }
         }
         g.worst_pass_ms = g.worst_pass_ms.max(now.elapsed().as_secs_f32() * 1000.0);
+        #[cfg(test)]
+        bench::pass(now);
         // Timed only when a block woke us: a wait that ran out is the driver
         // being late, which `driver_late` counts, not the mix starting late.
         if clock_block.is_some() {
@@ -4862,6 +5112,7 @@ pub fn run_until(first: Session, ctl: &Ctl, bank: &Bank) -> Result<(), String> {
     if let Ok(mut g) = ctl.live.lock() {
         for st in g.strips.iter_mut() {
             st.peak = [0.0, 0.0];
+            st.loud = etcher_fx::measure::QUIET;
         }
         g.recording = false;
     }
@@ -4888,6 +5139,13 @@ pub fn run_cli(s: Session, bank: &Bank, seconds: u64) -> Result<(), String> {
         r
     })
 }
+
+#[path = "session_open.rs"]
+mod open;
+
+#[cfg(test)]
+#[path = "session_bench.rs"]
+pub(crate) mod bench;
 
 #[cfg(test)]
 mod tests {
@@ -4919,6 +5177,7 @@ mod tests {
             solo: false,
             group: String::new(),
             delay_ms: 0.0,
+            low_delay: false,
             arm: false,
             to: to.into(),
             sends: BTreeMap::new(),
@@ -4930,7 +5189,7 @@ mod tests {
     }
 
     fn ret(id: &str, to: &str) -> Return {
-        Return { id: id.into(), name: id.to_uppercase(), color: String::new(), icon: String::new(), effects: String::new(), volume: 1.0, pan: 0.0, mute: false, solo: false, group: String::new(), delay_ms: 0.0, arm: false, to: to.into(), width: 0 }
+        Return { id: id.into(), name: id.to_uppercase(), color: String::new(), icon: String::new(), effects: String::new(), volume: 1.0, pan: 0.0, mute: false, solo: false, group: String::new(), delay_ms: 0.0, low_delay: false, arm: false, to: to.into(), width: 0 }
     }
 
     fn grp(id: &str, to: &str) -> Group {
@@ -5911,6 +6170,64 @@ mod tests {
     }
 
     #[test]
+    fn a_track_and_a_return_may_share_a_name() {
+        let own = vec!["recording:Vocals (Etcher)".to_string()];
+        assert!(!loops_back("Vocals (Etcher)", true, &own), "the track's playback device is not the return's");
+        assert!(loops_back("Vocals (Etcher)", false, &own), "listening to the return's own device is a loop");
+        assert!(loops_back("Vocals (Etcher)", true, &["vocals (etcher)".to_string()]), "a strip plays into the track's device");
+    }
+
+    #[test]
+    fn a_tracks_own_device_is_heard_exactly_at_its_rate_and_converted_at_another() {
+        use etcher_devhost::{ring, Kind};
+        for (rate, block) in [(48_000, 480), (44_100, 441)] {
+            let id = format!("test in {} {rate}", std::process::id());
+            let made = Arc::new(ring::Ring::create(&id, Kind::Playback).unwrap());
+            let mut i = Input::new(dev("etcher:x:from"));
+            i.land(Ok((Cap::Own(own::Listen::open(&id).unwrap()), String::new(), true)), rate);
+            let mut w = ring::Writer::new(made);
+            w.start();
+            w.write(&(0..2400).flat_map(|n| [n as f32 / 4800.0, 0.5]).collect::<Vec<_>>());
+            w.stop();
+            let (mut got, mut g) = (vec![], Glitches::default());
+            for turn in 0..7 {
+                i.take(block, Pace::Lockstep { window: 1 }, &mut g);
+                assert_eq!(i.block.len(), block * 2);
+                if turn == 0 {
+                    assert!(i.waiting() < 2400);
+                }
+                got.extend_from_slice(&i.block);
+            }
+            for f in EDGE..2300 * block / 480 {
+                let want = f as f32 / 4800.0 * 48_000.0 / rate as f32;
+                let off = (got[f * 2] - want).abs().max((got[f * 2 + 1] - 0.5).abs());
+                assert!(if rate == 48_000 { off == 0.0 } else { off < 0.02 }, "{rate}: frame {f} is {} not {want}", got[f * 2]);
+            }
+            assert!(got[got.len() - 200..].iter().all(|x| x.abs() < 1e-4), "silent after the end");
+            assert_eq!(g.in_gaps, 0, "ending is not a gap");
+        }
+    }
+
+    #[test]
+    fn a_return_plays_into_its_own_device() {
+        use etcher_devhost::{ring, Kind};
+        let id = format!("test out {}", std::process::id());
+        let made = Arc::new(ring::Ring::create(&id, Kind::Recording).unwrap());
+        let mut r = ring::Reader::new(made.clone());
+        let mut out = Output::new("device:etcher:x:to");
+        out.land(Ok(("Stream".into(), Ren::Own(own::Feed::open(&id).unwrap()))), 48_000);
+        let sound: Vec<f32> = (0..960).map(|n| n as f32).collect();
+        out.bus = sound.clone();
+        let keep = out.keep(10);
+        assert!(out.flush(keep, false, false, &mut Glitches::default()));
+        assert!(out.backlog().is_none(), "it never paces the mix");
+        out.close();
+        let mut heard = vec![0.0; 960];
+        assert_eq!(r.fill(&mut heard), 480);
+        assert_eq!(heard, sound);
+    }
+
+    #[test]
     fn spots_feedback_through_etchers_own_pair() {
         let outs = vec!["Etcher Feed 2 (Etcher Virtual Audio)".to_string(), "Speakers (Realtek)".to_string()];
         assert!(loops_back("Etcher Virtual Input 2 (Etcher Virtual Audio)", false, &outs));
@@ -6445,26 +6762,75 @@ mod tests {
     }
 
     #[test]
-    fn pdc_lines_returns_up_with_each_other_not_with_the_dry_path() {
+    fn pdc_lines_the_dry_sound_up_with_every_return() {
+        let f = pdc_fx();
+        let build = |low_track: bool, low_ret: bool| {
+            let mut s = Session::default();
+            s.master.to = "Phones".into();
+            let mut t = track("t", "master");
+            t.low_delay = low_track;
+            t.sends.insert("r0".into(), Send { level: 1.0, pre: false, off: false });
+            t.sends.insert("r1".into(), Send { level: 1.0, pre: false, off: false });
+            s.tracks.push(t);
+            s.returns.push(ret("r0", "master"));
+            let mut r1 = ret("r1", "master");
+            r1.effects = "Lat10".into();
+            r1.low_delay = low_ret;
+            s.returns.push(r1);
+            s
+        };
+        let (out, _, _) = pdc_run(&build(false, false), &f, true, false, "r0");
+        assert_eq!(first_peak(&out), Some(512 + 481), "dry and both returns land together");
+        let all = frame_amp(&out, 512 + 481);
+        // The track's own sound is told to stay fast: it leaves at once.
+        let (out, _, _) = pdc_run(&build(true, false), &f, true, false, "r0");
+        assert_eq!(first_peak(&out), Some(512), "a low delay track is never held back");
+        let dry = frame_amp(&out, 512);
+        assert!((all - dry - frame_amp(&out, 512 + 481)).abs() < 0.01 && all > 2.5 * dry, "three copies on one sample: {all} against {dry}");
+        // The slow return left out of it: nothing else has to wait for it.
+        let (out, _, _) = pdc_run(&build(false, true), &f, true, false, "r0");
+        assert_eq!(first_peak(&out), Some(512));
+        assert!(frame_amp(&out, 512) > 1.7 * dry, "the dry sound and the fast return together");
+        // Off, nothing waits at all.
+        let (out, _, _) = pdc_run(&build(false, false), &f, false, false, "r0");
+        assert_eq!(first_peak(&out), Some(512));
+    }
+
+    #[test]
+    fn pdc_low_delay_track_does_not_wait_for_a_slow_neighbour() {
         let f = pdc_fx();
         let mut s = Session::default();
         s.master.to = "Phones".into();
+        let mut mic = track("mic", "master");
+        mic.low_delay = true;
+        let mut b = track("b", "master");
+        b.effects = "Lat10".into();
+        b.mute = true;
+        s.tracks = vec![mic, b];
+        let (out, _, _) = pdc_run(&s, &f, true, false, "mic");
+        assert_eq!(first_peak(&out), Some(512));
+        s.tracks[0].low_delay = false;
+        let (out, _, _) = pdc_run(&s, &f, true, false, "mic");
+        assert_eq!(first_peak(&out), Some(512 + 481));
+    }
+
+    #[test]
+    fn pdc_sends_from_a_slow_group_land_with_the_group() {
+        let f = pdc_fx();
+        let mut s = Session::default();
+        s.master.to = "Phones".into();
+        let mut g = grp("g", "master");
+        g.effects = "LatG".into();
+        s.groups.push(g);
         let mut t = track("t", "master");
-        t.sends.insert("r0".into(), Send { level: 1.0, pre: false, off: false });
-        t.sends.insert("r1".into(), Send { level: 1.0, pre: false, off: false });
+        t.group = "g".into();
+        t.sends.insert("r".into(), Send { level: 1.0, pre: false, off: false });
         s.tracks.push(t);
-        s.returns.push(ret("r0", "master"));
-        let mut r1 = ret("r1", "master");
-        r1.effects = "Lat10".into();
-        s.returns.push(r1);
-        let (out, _, _) = pdc_run(&s, &f, true, false, "r0");
-        assert_eq!(first_peak(&out), Some(512), "the dry path is not held back for returns");
-        let dry = frame_amp(&out, 512);
-        let wet = frame_amp(&out, 512 + 481);
-        assert!(wet > 1.7 * dry, "both wet paths land together at target_R: dry {dry}, wet {wet}");
-        for fr in 513..512 + 481 {
-            assert!(frame_amp(&out, fr) <= 0.1, "nothing between dry and wet at frame {fr}");
-        }
+        s.returns.push(ret("r", "master"));
+        let (out, _, _) = pdc_run(&s, &f, true, false, "t");
+        let at = first_peak(&out).unwrap();
+        assert!(at > 512 + 290, "the return waits for the group's effects: {at}");
+        assert!(frame_amp(&out, at) > 0.6, "both paths on one sample: {}", frame_amp(&out, at));
     }
 
     #[test]

@@ -67,6 +67,12 @@ pub struct Settings {
     pub cue_device: String,
     /// Run the strips' effects on several cores at once.
     pub parallel_mix: bool,
+    /// Seconds a plug-in must be silent, in and out, before it sleeps.
+    /// 0 never lets one sleep.
+    pub plugin_sleep_s: u32,
+    /// Let a plug-in go when it is switched off. Off (the default) keeps it
+    /// loaded, so switching it on is instant; on saves its memory.
+    pub plugin_unload_off: bool,
     /// Plug-in delay compensation: hold latent strips back so every track
     /// lines up at the master. Off by default (opt-in): on would add delay
     /// to every other track whenever anything latent is in the set.
@@ -149,6 +155,8 @@ impl Default for Settings {
             asio_sample_rate: 0,
             cue_device: String::new(),
             parallel_mix: true,
+            plugin_sleep_s: 30,
+            plugin_unload_off: false,
             pdc_on: false,
             autosave: false,
             exclusive_mode: false,
@@ -212,6 +220,7 @@ impl Settings {
         self.clip_poll_ms = self.clip_poll_ms.clamp(200, 10000);
         self.undo_depth = self.undo_depth.clamp(1, 500);
         self.plugin_cap = self.plugin_cap.clamp(10, 2000);
+        self.plugin_sleep_s = self.plugin_sleep_s.min(3600);
         self.beat_repeat_history_ms = self.beat_repeat_history_ms.clamp(1000, 10000);
         self.looper_max_ms = self.looper_max_ms.clamp(1000, 120000);
         self.tempo_bpm = self.tempo_bpm.clamp(30, 300);
@@ -982,6 +991,8 @@ mod tests {
         // Every field named, so a field added later fails to compile here
         // until it is covered by the round trip.
         let s = Settings {
+            plugin_sleep_s: 45,
+            plugin_unload_off: true,
             version: SETTINGS_VERSION,
             mode: "light".into(),
             dark_theme: "dracula".into(),

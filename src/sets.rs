@@ -167,7 +167,10 @@ impl Host for crate::serve::App {
             *cur = session;
             Ok(())
         })
-        .map_err(|(_, e)| e)
+        .map_err(|(_, e)| e)?;
+        // The clip player keeps its own slots, so it must hear about the new set.
+        self.sync_clips();
+        Ok(())
     }
 
     fn midi(&self) -> Option<Value> {
@@ -287,7 +290,12 @@ fn write_atomic(path: &Path, body: &str) -> Result<(), String> {
         std::fs::create_dir_all(d).map_err(|e| format!("Couldn't make the folder {}: {e}", d.display()))?;
     }
     let tmp = path.with_extension(format!("{}.tmp", path.extension().and_then(|e| e.to_str()).unwrap_or("")));
-    std::fs::write(&tmp, body).map_err(|e| format!("Couldn't write {}: {e}", path.display()))?;
+    let write = || -> std::io::Result<()> {
+        let mut f = std::fs::File::create(&tmp)?;
+        std::io::Write::write_all(&mut f, body.as_bytes())?;
+        f.sync_all() // on the disk before it replaces the old file
+    };
+    write().map_err(|e| format!("Couldn't write {}: {e}", path.display()))?;
     std::fs::rename(&tmp, path).map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
         format!("Couldn't write {}: {e}", path.display())
@@ -398,8 +406,18 @@ pub fn prune(root: &Path, keep: usize) {
     }
 }
 
-fn safety_copy(d: &Dirs) -> Result<(), Fail> {
-    backup(d).map(|_| ()).map_err(|e| conflict(format!("Couldn't keep a copy of your current setup, so nothing was changed. ({e})")))
+/// The backup taken before a set is replaced. With auto-save off the session
+/// file is older than the mixer, so the copy is written from the mixer itself.
+/// A session file that couldn't be read at start is kept exactly as it was.
+fn safety_copy(d: &Dirs, live: &Session) -> Result<(), Fail> {
+    let copy = || -> Result<(), String> {
+        let dir = backup(d)?;
+        if session::held(&d.session_file) {
+            return Ok(());
+        }
+        session::save(&dir.join("session.json"), live)
+    };
+    copy().map_err(|e| conflict(format!("Couldn't keep a copy of your current setup, so nothing was changed. ({e})")))
 }
 
 // --------------------------------------------------------------------- view
@@ -502,7 +520,7 @@ pub fn save_as(h: &impl Host, b: Value) -> Out {
 /// replacement is complete. MIDI changes only when the caller asks for it.
 fn load_into(h: &impl Host, set: SetFile, mut target: State, midi: bool) -> Result<(), Fail> {
     let d = h.dirs();
-    safety_copy(&d)?;
+    safety_copy(&d, &h.session())?;
     let previous = load_state(&d);
     let before = state_hash(&h.session(), &h.fx());
     // Persist the detachment first. A write failure or restart after any live
@@ -1014,6 +1032,19 @@ mod tests {
         assert_ne!(a, b);
         done(root);
         done(r2);
+    }
+
+    #[test]
+    fn the_backup_holds_mixer_changes_not_yet_on_disk() {
+        let (h, root) = host("backup-live");
+        session::save(&h.dirs.session_file, &h.session()).unwrap();
+        // Auto-save off: the mixer moves on, the file does not.
+        h.session.borrow_mut().master.to = "Changed after saving".into();
+        new_set(&h).unwrap();
+        let dir = std::fs::read_dir(h.dirs.backups()).unwrap().flatten().next().unwrap().path();
+        let kept: Session = serde_json::from_str(&std::fs::read_to_string(dir.join("session.json")).unwrap()).unwrap();
+        assert_eq!(kept.master.to, "Changed after saving");
+        done(root);
     }
 
     #[test]

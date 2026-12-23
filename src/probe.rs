@@ -9,7 +9,8 @@
 
 use crate::router::SourceSpec;
 use crate::vdev::{self, Kind};
-use crate::{asio, procs, wasapi};
+use crate::{asio, own, procs, wasapi};
+use etcher_devhost::Kind as Side;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -55,13 +56,17 @@ impl Need {
         if asio::is_asio(want) || want.eq_ignore_ascii_case("default") || vdev::parse_slot(want.split(" (").next().unwrap_or(want)).is_some() {
             return None;
         }
+        #[cfg(test)]
+        if want.starts_with("test-slow:") {
+            return None;
+        }
         Some(Need::Play(want.to_string()))
     }
 
     /// What the track or output shows while it waits.
     pub fn missing(&self) -> String {
         match self {
-            Need::VirtualOut(_) | Need::VirtualIn(_) => "This Etcher device is no longer available".into(),
+            Need::VirtualOut(_) | Need::VirtualIn(_) => "Its Windows device isn't there. Etcher's device helper may be off.".into(),
             Need::Listen(d) => format!("No device called \"{d}\""),
             Need::Play(d) => format!("No playing device called \"{d}\""),
             Need::App(p) => format!("{} isn't open", procs::friendly(p)),
@@ -70,8 +75,8 @@ impl Need {
 
     fn present(&self) -> bool {
         match self {
-            Need::VirtualOut(k) => vdev::resolve(k, Kind::Output).is_ok(),
-            Need::VirtualIn(k) => vdev::resolve(k, Kind::Input).is_ok(),
+            Need::VirtualOut(k) => own::exists(k, Side::Playback) || vdev::resolve(k, Kind::Output).is_ok(),
+            Need::VirtualIn(k) => own::exists(k, Side::Recording) || vdev::resolve(k, Kind::Input).is_ok(),
             Need::Listen(d) => wasapi::find_device(d, wasapi::Flow::Render).is_ok() || wasapi::find_device(d, wasapi::Flow::Capture).is_ok(),
             Need::Play(d) => wasapi::find_device(d, wasapi::Flow::Render).is_ok(),
             Need::App(p) => procs::pid_of(p).is_some(),

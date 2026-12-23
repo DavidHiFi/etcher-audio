@@ -1,66 +1,7 @@
 //! Every effect Etcher has, with plain names, units, ranges and a short line of
 //! help for each setting. The app's Effects page is drawn straight from this.
 
-use serde::Serialize;
-
-#[derive(Serialize, Debug)]
-pub struct P {
-    pub id: &'static str,
-    pub label: &'static str,
-    /// What the number means: "dB", "Hz", "ms", "%", "x", "semitones", "Q",
-    /// "octaves", "s", "cents", "st", "".
-    pub unit: &'static str,
-    pub min: f32,
-    pub max: f32,
-    pub def: f32,
-    pub step: f32,
-    pub help: &'static str,
-    /// For a pick-one setting: the names, in order (value 0, 1, 2...).
-    #[serde(skip_serializing_if = "<[_]>::is_empty")]
-    pub choices: &'static [&'static str],
-    /// "number", "switch" or "pick".
-    pub kind: &'static str,
-}
-
-#[derive(Serialize, Debug)]
-pub struct Kind {
-    pub id: &'static str,
-    pub name: &'static str,
-    /// "Voice", "Fun" or "Tools".
-    pub group: &'static str,
-    pub about: &'static str,
-    pub params: &'static [P],
-}
-
-impl Kind {
-    pub fn defaults(&self) -> Vec<f32> {
-        self.params.iter().map(|p| p.def).collect()
-    }
-
-    pub fn index(&self, id: &str) -> Option<usize> {
-        self.params.iter().position(|p| p.id == id)
-    }
-}
-
-impl P {
-    pub fn clamp(&self, v: f32) -> f32 {
-        if !v.is_finite() {
-            return self.def;
-        }
-        let v = v.clamp(self.min, self.max);
-        match self.kind {
-            "switch" => {
-                if v >= 0.5 {
-                    1.0
-                } else {
-                    0.0
-                }
-            }
-            "pick" => v.round(),
-            _ => v,
-        }
-    }
-}
+pub use etcher_fx::{Kind, P};
 
 const fn num(id: &'static str, label: &'static str, unit: &'static str, min: f32, max: f32, def: f32, step: f32, help: &'static str) -> P {
     P { id, label, unit, min, max, def, step, help, choices: &[], kind: "number" }
@@ -76,7 +17,27 @@ const fn pick(id: &'static str, label: &'static str, choices: &'static [&'static
 
 const MIX: P = num("mix", "Mix", "%", 0.0, 100.0, 100.0, 1.0, "How much of the effect you hear. 0 is your plain voice.");
 
-pub static KINDS: &[Kind] = &[
+const COUNT: usize = OWN.len() + etcher_fx::KINDS.len();
+
+/// Everything in one list: the effects below, then those in `etcher-fx`.
+pub static KINDS: &[Kind] = &ALL;
+
+static ALL: [Kind; COUNT] = {
+    let mut all = [OWN[0]; COUNT];
+    let mut i = 0;
+    while i < COUNT {
+        all[i] = if i < OWN.len() { OWN[i] } else { etcher_fx::KINDS[i - OWN.len()] };
+        i += 1;
+    }
+    all
+};
+
+/// Whether this effect can listen to another track. Plug-ins are asked elsewhere.
+pub fn hears_others(id: &str) -> bool {
+    matches!(id, "tube-compressor" | "gate") || etcher_fx::SIDECHAIN.contains(&id)
+}
+
+const OWN: &[Kind] = &[
     // ------------------------------------------------------------ voice
     Kind {
         id: "equaliser",

@@ -247,6 +247,8 @@ pub struct ArrPlayer {
     spb: f64,
     /// Beat at the block's start, for automation.
     block_beat: f64,
+    /// The song has jumped back to its loop start since it was last placed.
+    wrapped: bool,
 }
 
 impl Default for ArrPlayer {
@@ -266,6 +268,7 @@ impl Default for ArrPlayer {
             bpf: 0.0,
             spb: 0.5,
             block_beat: 0.0,
+            wrapped: false,
         }
     }
 }
@@ -280,6 +283,7 @@ impl ArrPlayer {
             ArrCmd::Play => {
                 if !self.playing || self.stopping {
                     self.beat = self.marker;
+                    self.wrapped = false;
                     self.playing = true;
                     self.stopping = false;
                     self.env = 0.0;
@@ -291,6 +295,7 @@ impl ArrPlayer {
                 } else if !self.playing {
                     self.marker = if self.lp.on { self.lp.start } else { 0.0 };
                     self.beat = self.marker;
+                    self.wrapped = false;
                 }
             }
             ArrCmd::Seek(b) => {
@@ -299,9 +304,11 @@ impl ArrPlayer {
                 if self.playing && !self.stopping {
                     // A jump fades in again rather than clicking.
                     self.beat = b;
+                    self.wrapped = false;
                     self.env = 0.0;
                 } else {
                     self.beat = b;
+                    self.wrapped = false;
                 }
             }
             ArrCmd::Back => self.over.clear(),
@@ -325,6 +332,7 @@ impl ArrPlayer {
     pub fn begin(&mut self, n: usize, rate: u32, bpm: f32) {
         self.nsegs = 0;
         self.block_beat = self.beat;
+        self.wrapped &= self.lp.on && self.beat >= self.lp.start;
         if !self.playing || n == 0 {
             return;
         }
@@ -346,6 +354,7 @@ impl ArrPlayer {
                 k = 2;
             }
             self.nsegs = k;
+            self.wrapped = true;
             self.beat = self.lp.start + (n - first) as f64 * self.bpf;
         } else {
             self.segs[0] = (0, n, self.beat);
@@ -386,15 +395,61 @@ impl ArrPlayer {
         })
     }
 
-    /// The track's automated volume and pan for this block, while playing.
-    pub fn auto(&self, track: &str) -> (Option<f32>, Option<f32>) {
+    /// The track's automated volume and pan for every frame of this block,
+    /// while playing. False for a line the track does not have (or while the
+    /// song is not driving it): the strip's own setting holds then.
+    pub fn auto(&self, track: &str, frames: usize, late: u32, vol: &mut Vec<f32>, pan: &mut Vec<f32>) -> (bool, bool) {
         if self.quiet(track) {
-            return (None, None);
+            return (false, false);
         }
         match self.lanes.get(track) {
-            Some(l) => (auto_at(&l.vol, self.block_beat), auto_at(&l.pan, self.block_beat)),
-            None => (None, None),
+            Some(l) => (self.auto_line(&l.vol, frames, late, vol), self.auto_line(&l.pan, frames, late, pan)),
+            None => (false, false),
         }
+    }
+
+    /// `late` is how many frames ago the sound at the fader left the song.
+    fn auto_line(&self, p: &[AutoPoint], frames: usize, late: u32, out: &mut Vec<f32>) -> bool {
+        if p.is_empty() {
+            return false;
+        }
+        out.clear();
+        let back = late as f64 * self.bpf;
+        // Just after a jump to the loop's start, the sound still coming out is
+        // from the loop's end.
+        let split = |&(f0, cnt, b0): &Seg| {
+            let b = b0 - back;
+            let k = if self.wrapped && b < self.lp.start && self.bpf > 0.0 { (((self.lp.start - b) / self.bpf).ceil() as usize).min(cnt) } else { 0 };
+            [(f0, k, b + self.lp.len), (f0 + k, cnt - k, b + k as f64 * self.bpf)]
+        };
+        for (f0, cnt, b0) in self.segs[..self.nsegs].iter().flat_map(split) {
+            let hold = auto_at(p, b0).unwrap_or(0.0);
+            out.resize(f0.min(frames), out.last().copied().unwrap_or(hold));
+            let at = |f: usize| b0 + f as f64 * self.bpf;
+            let mut f = 0;
+            while f < cnt && out.len() < frames {
+                // One straight piece at a time: from here to the next point.
+                let b = at(f);
+                let i = p.partition_point(|x| x.b <= b);
+                let end = match p.get(i) {
+                    Some(next) if self.bpf > 0.0 => (((next.b - b0) / self.bpf).ceil().max(0.0) as usize).clamp(f + 1, cnt),
+                    _ => cnt,
+                };
+                let end = end.min(f + (frames - out.len()));
+                if i == 0 || i == p.len() {
+                    let v = if i == 0 { p[0].v } else { p[i - 1].v };
+                    out.resize(out.len() + (end - f), v);
+                } else {
+                    let (a, c) = (p[i - 1], p[i]);
+                    let slope = (c.v - a.v) as f64 / (c.b - a.b);
+                    out.extend((f..end).map(|f| (a.v as f64 + (at(f) - a.b) * slope) as f32));
+                }
+                f = end;
+            }
+        }
+        let last = out.last().copied().or_else(|| auto_at(p, self.block_beat)).unwrap_or(0.0);
+        out.resize(frames, last);
+        true
     }
 
     /// Add the track's timeline sound for this block into `out` (stereo).
@@ -498,6 +553,68 @@ mod tests {
         p.mix("a", &mut out, 48_000);
         p.end(n);
         out
+    }
+
+    fn lines(p: &mut ArrPlayer, vol: &[(f64, f32)], pan: &[(f64, f32)], lp: ArrLoop) {
+        let pts = |l: &[(f64, f32)]| l.iter().map(|&(b, v)| AutoPoint { b, v }).collect::<Vec<_>>();
+        let lanes = HashMap::from([("a".to_string(), Lane { clips: vec![], vol: pts(vol), pan: pts(pan) })]);
+        p.apply(ArrCmd::Table { lanes, lp });
+        p.apply(ArrCmd::Play);
+    }
+
+    fn volumes(p: &mut ArrPlayer, blocks: usize, n: usize) -> Vec<f32> {
+        let (mut all, mut v, mut q) = (Vec::new(), Vec::new(), Vec::new());
+        for _ in 0..blocks {
+            p.begin(n, 48_000, 120.0);
+            assert!(p.auto("a", n, 0, &mut v, &mut q).0);
+            assert_eq!(v.len(), n);
+            all.extend_from_slice(&v);
+            p.end(n);
+        }
+        all
+    }
+
+    #[test]
+    fn automation_lands_on_the_exact_sample_at_any_block_size() {
+        // 24000 frames a beat: a step at frame 1000, then a slope to 7000.
+        let vol = [(0.0, 1.0), (1000.0 / 24_000.0, 1.0), (1000.0 / 24_000.0, 0.25), (7000.0 / 24_000.0, 0.75)];
+        for n in [64, 256, 480, 4096] {
+            let mut p = ArrPlayer::default();
+            lines(&mut p, &vol, &[], ArrLoop::default());
+            let v = volumes(&mut p, 8192usize.div_ceil(n), n);
+            assert_eq!(v[998], 1.0, "block {n}");
+            assert!((v[1001] - 0.25).abs() < 1e-3, "block {n}: the step is late: {}", v[1001]);
+            assert!((v[4000] - 0.5).abs() < 1e-4, "block {n}: half way up the slope");
+            assert!((v[7001] - 0.75).abs() < 1e-4 && v[8000] == 0.75, "block {n}");
+        }
+    }
+
+    #[test]
+    fn automation_waits_for_sound_that_is_late_even_across_the_loop() {
+        let mut p = ArrPlayer::default();
+        let lp = ArrLoop { on: true, start: 0.0, len: 6000.0 / 24_000.0 };
+        lines(&mut p, &[(0.0, 0.0), (0.25, 1.0)], &[], lp);
+        let (mut v, mut q, mut all) = (Vec::new(), Vec::new(), Vec::new());
+        for _ in 0..4 {
+            p.begin(2048, 48_000, 120.0);
+            p.auto("a", 2048, 600, &mut v, &mut q);
+            all.extend_from_slice(&v);
+            p.end(2048);
+        }
+        assert!((all[3600] - 0.5).abs() < 1e-3, "600 frames behind the song: {}", all[3600]);
+        assert!((all[6599] - 1.0).abs() < 1e-3, "the loop's last sound still has its own level: {}", all[6599]);
+        assert!(all[6602] < 0.001, "{}", all[6602]);
+    }
+
+    #[test]
+    fn automation_follows_the_loop_inside_a_block() {
+        let mut p = ArrPlayer::default();
+        let lp = ArrLoop { on: true, start: 0.0, len: 6000.0 / 24_000.0 };
+        lines(&mut p, &[(0.0, 0.0), (0.25, 1.0)], &[], lp);
+        let v = volumes(&mut p, 2, 4096);
+        assert!((v[5999] - 1.0).abs() < 1e-3, "{}", v[5999]);
+        assert!(v[6001] < 0.001, "back at the loop's start: {}", v[6001]);
+        assert!((v[7500] - 0.25).abs() < 1e-3);
     }
 
     #[test]

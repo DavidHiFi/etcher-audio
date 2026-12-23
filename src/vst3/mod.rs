@@ -53,7 +53,7 @@ pub fn parse_uid(s: &str) -> Option<TUID> {
 type Job = Box<dyn FnOnce() + Send>;
 
 struct UiThread {
-    tx: Mutex<Sender<Job>>,
+    tx: Sender<Job>,
     tid: u32,
 }
 
@@ -100,7 +100,7 @@ fn ui() -> &'static UiThread {
             })
             .expect("plugin thread");
         let tid = ready_rx.recv().unwrap_or(0);
-        UiThread { tx: Mutex::new(tx), tid }
+        UiThread { tx, tid }
     })
 }
 
@@ -109,10 +109,80 @@ fn on_ui_thread() -> bool {
     t.tid == unsafe { windows::Win32::System::Threading::GetCurrentThreadId() }
 }
 
+/// Run slow work that is not the plugin thread's (finding a plugin's file, or
+/// waiting for its knobs to settle) without the caller starting a thread: the
+/// caller may be the mix thread. Each job still gets a thread of its own, so
+/// one slow job never holds up another.
+pub fn off_thread(name: &'static str, f: impl FnOnce() + Send + 'static) {
+    static STARTER: OnceLock<Sender<(&'static str, Job)>> = OnceLock::new();
+    let tx = STARTER.get_or_init(|| {
+        let (tx, rx) = channel::<(&'static str, Job)>();
+        let _ = std::thread::Builder::new().name("etcher-plugin-starter".into()).spawn(move || {
+            for (name, job) in rx {
+                let held = std::sync::Arc::new(Mutex::new(Some(job)));
+                let mine = std::sync::Arc::clone(&held);
+                let run = move || {
+                    let job = mine.lock().unwrap().take();
+                    if let Some(job) = job {
+                        if catch_unwind(AssertUnwindSafe(job)).is_err() {
+                            crate::applog::warn("plugins", format!("{name}: a plugin job panicked and was dropped"));
+                        }
+                    }
+                };
+                // Windows would not give us a thread: do it here, late but done.
+                if std::thread::Builder::new().name(name.into()).spawn(run.clone()).is_err() {
+                    run();
+                }
+            }
+        });
+        tx
+    });
+    if tx.send((name, Box::new(f))).is_err() {
+        crate::applog::warn("plugins", format!("{name}: the starter thread is gone; a plugin job was dropped"));
+    }
+}
+
+/// Why a plugin is not working, for the page. The mix thread asks "is
+/// anything wrong?" and clears it without waiting for whoever is reading or
+/// writing the words.
+#[derive(Default)]
+pub struct Fault {
+    set: std::sync::atomic::AtomicBool,
+    text: Mutex<String>,
+}
+
+impl Fault {
+    pub fn is_set(&self) -> bool {
+        self.set.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    pub fn clear(&self) {
+        self.set.store(false, std::sync::atomic::Ordering::Release);
+    }
+
+    /// Takes a lock: never from the mix thread.
+    pub fn set(&self, why: String) {
+        let mut t = self.text.lock().unwrap();
+        self.set.store(!why.is_empty(), std::sync::atomic::Ordering::Release);
+        *t = why;
+    }
+
+    /// Takes a lock: never from the mix thread.
+    pub fn text(&self) -> String {
+        let t = self.text.lock().unwrap();
+        if self.is_set() { t.clone() } else { String::new() }
+    }
+
+    #[cfg(test)]
+    pub fn hold(&self) -> std::sync::MutexGuard<'_, String> {
+        self.text.lock().unwrap()
+    }
+}
+
 /// Run `f` on the plugin thread without waiting.
 pub fn post_ui(f: impl FnOnce() + Send + 'static) {
     let t = ui();
-    if t.tx.lock().unwrap().send(Box::new(f)).is_err() {
+    if t.tx.send(Box::new(f)).is_err() {
         crate::applog::warn("plugins", "the plugin thread is gone; a plugin job was dropped");
         return;
     }

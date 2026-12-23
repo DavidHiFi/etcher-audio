@@ -53,7 +53,9 @@ pub fn set_looper_max_ms(ms: u32) {
 }
 
 pub fn set_tempo_bpm(bpm: u32) {
-    TEMPO_BPM.store(bpm.clamp(30, 300), Ordering::Relaxed);
+    let bpm = bpm.clamp(30, 300);
+    TEMPO_BPM.store(bpm, Ordering::Relaxed);
+    etcher_fx::set_tempo_bpm(bpm);
 }
 
 pub fn tempo_bpm() -> f32 {
@@ -334,6 +336,30 @@ pub trait Effect: Send {
     /// play back what they heard (Beat repeat) keep their memory fresh here so
     /// they can start the instant they are switched on. Nothing is changed.
     fn listen(&mut self, _buf: &[f32]) {}
+    /// True while a plugin must keep running even in silence: it is still
+    /// loading, its window is open, or a knob move waits for its next block.
+    fn busy(&mut self) -> bool {
+        false
+    }
+    /// The tail the plugin says it has, in frames (0: none, or never ends).
+    fn tail(&self) -> u32 {
+        0
+    }
+    /// What this step costs (ms a block) and whether it sleeps, for the page.
+    fn report(&mut self, _cost_ms: f32, _asleep: bool) {}
+    /// Whether a switched-off plugin can be let go without losing a change
+    /// made in its own window.
+    fn can_unload(&self) -> bool {
+        true
+    }
+    /// The sound going past, for devices that show it (Spectrum, Tuner).
+    fn tap(&self) -> Option<std::sync::Arc<etcher_fx::measure::Tap>> {
+        None
+    }
+    /// What it puts out, for devices that move other devices' settings.
+    fn drive(&self) -> Option<std::sync::Arc<etcher_fx::modulate::Drive>> {
+        None
+    }
 }
 
 /// Build one effect for a route running at `rate` with `ch` channels.
@@ -371,10 +397,44 @@ pub fn make(kind: &str, rate: f32, ch: usize) -> Option<Box<dyn Effect>> {
         "echo" => Box::new(Echo::new(rate, ch)),
         "chorus-ensemble" => Box::new(ChorusEnsemble::new(rate, ch)),
         "phaser-flanger" => Box::new(PhaserFlanger::new(rate, ch)),
-        _ => return None,
+        _ => Box::new(Shared { fx: etcher_fx::make(kind, rate, ch)?, now: k.defaults(), def: k.defaults() }),
     };
     fx.set(&k.defaults());
     Some(fx)
+}
+
+/// An effect from the `etcher-fx` crate, in this engine's shape.
+struct Shared {
+    fx: Box<dyn etcher_fx::Effect>,
+    now: Vec<f32>,
+    def: Vec<f32>,
+}
+
+impl Effect for Shared {
+    fn set(&mut self, p: &[f32]) {
+        for (i, v) in self.now.iter_mut().enumerate() {
+            *v = p.get(i).copied().unwrap_or(self.def[i]);
+        }
+        self.fx.set(&self.now);
+    }
+    fn process(&mut self, buf: &mut [f32]) {
+        self.fx.process(buf);
+    }
+    fn reduction(&self) -> f32 {
+        self.fx.reduction()
+    }
+    fn latency_samples(&self) -> u32 {
+        self.fx.latency_samples()
+    }
+    fn set_sidechain(&mut self, buf: &[f32]) {
+        self.fx.set_sidechain(buf);
+    }
+    fn tap(&self) -> Option<std::sync::Arc<etcher_fx::measure::Tap>> {
+        self.fx.tap()
+    }
+    fn drive(&self) -> Option<std::sync::Arc<etcher_fx::modulate::Drive>> {
+        self.fx.drive()
+    }
 }
 
 // ---------------------------------------------------------------- equaliser
@@ -4044,6 +4104,24 @@ mod tests {
     }
 
     #[test]
+    fn eq8_draws_what_it_does() {
+        // The window draws the curve from `etcher_fx::eq`; it has to be this filter's.
+        for shape in 0..10 {
+            for (hz, gain, q) in [(80.0, -12.0, 0.4), (1000.0, 6.0, 0.707), (3400.0, 15.0, 5.0), (15_000.0, -6.0, 1.0)] {
+                let mut e = Eq8Fx::new(RATE, 1);
+                e.build(true, shape as f32, hz, gain, q, 0);
+                let drawn = etcher_fx::eq::Curve::new(&etcher_fx::eq::Band { shape, hz, gain, q }, RATE);
+                for f in [150.0, 500.0, 1200.0, 5000.0, 12_000.0] {
+                    let real: f32 = e.sections[0][..e.count[0]].iter().map(|b| b.response_db(f, RATE)).sum();
+                    let d = drawn.db(f);
+                    // Past -60 dB the real filter's rounding shows; nobody hears or sees it.
+                    assert!((real - d).abs() < 0.2 || real.max(d) < -60.0, "shape {shape} at {hz} Hz, asked {f} Hz: {real} against {d}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn eq8_per_band_routes_and_q20_stays_finite() {
         // One high-pass band at 1000 Hz; a 200 Hz tone in both ears, or one.
         let run = |route: f32, both: bool| {
@@ -4498,7 +4576,9 @@ mod tests {
     #[test]
     fn every_knob_changes_the_sound() {
         let mut deaf = Vec::new();
-        for k in KINDS {
+        // Spectrum, Tuner and the devices that move others leave the sound
+        // alone; their own tests cover them.
+        for k in KINDS.iter().filter(|k| make(k.id, 48_000.0, 2).is_some_and(|f| f.tap().is_none() && f.drive().is_none())) {
             let defaults = k.defaults();
             let mut on = defaults.clone();
             for (i, q) in k.params.iter().enumerate() {
@@ -4545,6 +4625,24 @@ mod tests {
                     let mut g = defaults.clone();
                     for (id, x) in [("repeat", 1.0), ("sync", 0.0), ("chance", 100.0), ("mix", 100.0), ("gate", 0.0)] {
                         g[k.index(id).unwrap()] = x;
+                    }
+                    bases.push(g);
+                }
+                // Settings that only matter on one path, object or mode.
+                let paths: &[&[(&str, f32)]] = match k.id {
+                    "roar" => &[
+                        &[("route", 3.0), ("amount1", 60.0), ("amount2", 60.0), ("amount3", 60.0), ("shape2", 1.0), ("filter3", 1.0), ("res3", 60.0)],
+                        &[("route", 5.0), ("feedback", 60.0), ("amount1", 60.0)],
+                        &[("route", 6.0), ("feedback", 60.0), ("blend", 60.0)],
+                    ],
+                    "corpus" => &[&[("type", 4.0)]],
+                    "shifter" => &[&[("mode", 2.0), ("freq", 300.0)]],
+                    _ => &[],
+                };
+                for path in paths {
+                    let mut g = defaults.clone();
+                    for (id, x) in path.iter().chain(&[("mix", 100.0)]) {
+                        g[k.index(id).unwrap()] = *x;
                     }
                     bases.push(g);
                 }

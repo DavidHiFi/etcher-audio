@@ -131,6 +131,7 @@ pub fn open(inst: Arc<Instance>, title: &str, show: bool, on_close: OnClose) -> 
         )
         .map_err(|e| format!("cannot make a window: {e}"))?;
         inst.host().editor.store(hwnd.0 as isize, Ordering::Relaxed);
+        inst.window.store(true, Ordering::Relaxed);
         OPEN.with(|m| m.borrow_mut().insert(hwnd.0 as isize, Open { inst: Arc::clone(&inst), on_close: Some(on_close) }));
         // Some plugins return 0 although they drew, so the answer is not checked.
         inst.dispatch(effEditOpen, 0, 0, hwnd.0, 0.0);
@@ -203,6 +204,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             // Take it out of the map first: the plugin may pump messages while closing.
             let open = OPEN.with(|m| m.borrow_mut().remove(&key));
             if let Some(mut o) = open {
+                o.inst.window.store(false, Ordering::Relaxed);
                 o.inst.host().editor.store(0, Ordering::Relaxed);
                 o.inst.dispatch(effEditClose, 0, 0, std::ptr::null_mut(), 0.0);
                 if let Some(f) = o.on_close.take() {

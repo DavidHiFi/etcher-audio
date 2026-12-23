@@ -983,6 +983,12 @@ pub fn running_rate(name: &str) -> Option<u32> {
     (n == w || n.contains(&w)).then(|| h.rate())
 }
 
+/// Keeps the driver's lock, as a driver that is slow to load does.
+#[cfg(test)]
+pub(crate) fn hold_host() -> impl Drop {
+    HOST.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn ring_len(rate: u32, ch: usize) -> usize {
     (rate as usize / 2).max(4096) * ch.max(1)
 }
@@ -1044,6 +1050,11 @@ pub struct OutPort {
 }
 
 impl OutPort {
+    /// The rate the driver runs at now (`rate` is what it was at opening).
+    pub fn driver_rate(&self) -> u32 {
+        self.sh.rate()
+    }
+
     /// Frames waiting to play.
     pub fn queued(&self) -> Result<u32, String> {
         if let Some(why) = self.sh.dead() {

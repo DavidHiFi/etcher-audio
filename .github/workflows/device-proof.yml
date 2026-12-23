@@ -1,0 +1,41 @@
+# Installs the sound driver on a throwaway machine and proves the device host there.
+name: Device proof
+on:
+  push:
+    branches: [rebuild-device-proof]
+permissions:
+  contents: read
+concurrency:
+  group: device-proof-${{ github.sha }}
+  cancel-in-progress: true
+jobs:
+  proof:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [sound, window]
+    env:
+      PART: ${{ matrix.part }}
+      CARGO_TERM_COLOR: never
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: device-host
+          save-if: false
+      - run: cargo build --release -p etcher-devhost --bins --example probe
+      - run: cargo build --release -p etcher -p etcher-ui --bin etcher-cli --bin etcher-ui
+      - name: Prove
+        shell: powershell
+        run: .\ci-proof\proof.ps1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: device-proof-${{ matrix.part }}
+          path: C:\t
+          retention-days: 3

@@ -143,6 +143,10 @@ pub struct Instance {
     /// take its settings): shown to the owner instead of failing silently.
     warning: Mutex<String>,
     pub latency: AtomicU32,
+    /// The tail it reports, in frames (0 when none, or when it never ends).
+    pub tail: AtomicU32,
+    /// Its own window is open.
+    pub window: AtomicBool,
     /// Set when the processor keeps failing or hands back bad numbers; the
     /// runner then passes the sound through dry and says so.
     pub failed: AtomicBool,
@@ -367,6 +371,8 @@ impl Instance {
                 editor_cached: AtomicBool::new(has_controller),
                 warning: Mutex::new(warn.join("; ")),
                 latency: AtomicU32::new(0),
+                tail: AtomicU32::new(0),
+                window: AtomicBool::new(false),
                 failed: AtomicBool::new(false),
                 out_events_seen: AtomicU32::new(0),
                 out_params_seen: AtomicU32::new(0),
@@ -677,6 +683,8 @@ impl Instance {
         self.with_suspended(|| {
             let l = unsafe { self.processor.getLatencySamples() };
             self.latency.store(l, Ordering::Relaxed);
+            let t = unsafe { self.processor.getTailSamples() };
+            self.tail.store(if t == u32::MAX { 0 } else { t }, Ordering::Relaxed);
             self.edits.latency_changed.store(false, Ordering::Relaxed);
             l
         })
@@ -958,8 +966,8 @@ impl Runner {
     /// Note-offs for every sounding note, for the bypass cleanup: a note-on
     /// whose off never arrived (the step was switched off) would otherwise
     /// sound inside the plugin for ever.
-    pub fn held_offs(&self) -> Vec<Timed> {
-        self.held.iter().map(|&(ch, pitch, _)| Timed { offset: 0, ev: Ev::NoteOff { ch, pitch, vel: 64 } }).collect()
+    pub fn held_offs(&self, out: &mut Vec<Timed>) {
+        out.extend(self.held.iter().take(crate::miditrack::MAX_EVENTS).map(|&(ch, pitch, _)| Timed { offset: 0, ev: Ev::NoteOff { ch, pitch, vel: 64 } }));
     }
 
     fn wire(&mut self) {

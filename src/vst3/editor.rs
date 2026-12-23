@@ -215,6 +215,7 @@ pub fn open(inst: Arc<Instance>, title: &str, show: bool, on_close: OnClose) -> 
             let _ = DestroyWindow(hwnd);
             return Err(format!("{} would not draw its window", inst.name));
         }
+        inst.window.store(true, Ordering::Relaxed);
         OPEN.with(|m| m.borrow_mut().insert(hwnd.0 as isize, Open { inst, view, frame, resizable, on_close: Some(on_close) }));
         if show {
             let _ = ShowWindow(hwnd, SW_SHOWNORMAL);
@@ -346,6 +347,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             // Take it out of the map first: the plugin may pump messages in removed().
             let open = OPEN.with(|m| m.borrow_mut().remove(&key));
             if let Some(mut o) = open {
+                o.inst.window.store(false, Ordering::Relaxed);
                 o.frame.hwnd.store(0, Ordering::Relaxed);
                 o.view.removed();
                 o.view.setFrame(std::ptr::null_mut());
