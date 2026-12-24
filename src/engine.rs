@@ -103,7 +103,7 @@ impl Engine {
                 self.shared.running.store(false, Ordering::SeqCst);
                 e.to_string()
             })?;
-        applog::info("routing", format!("mixer on: {tracks} track(s), {returns} return(s)"));
+        applog::info("routing", format!("mixer on: {tracks} track{}, {returns} return{}", if tracks == 1 { "" } else { "s" }, if returns == 1 { "" } else { "s" }));
         *self.run.lock().unwrap_or_else(|e| e.into_inner()) = Some(Run { handle, started: Instant::now() });
         Ok(())
     }

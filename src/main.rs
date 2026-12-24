@@ -2,7 +2,7 @@
 //! or drives the running app: presets, effects, bypass, mute and routes.
 
 use etcher::fx::{self, catalogue, Bank};
-use etcher::{mcp, remote, serve, session, settings, wasapi};
+use etcher::{matrixmap, mcp, moveover, remote, serve, session, settings, wasapi};
 use serde_json::{json, Value};
 use std::process::ExitCode;
 
@@ -28,6 +28,7 @@ fn main() -> ExitCode {
         "pair" => cmd_pair(rest),
         "name-endpoints" => cmd_name_endpoints(),
         "run" => cmd_run(rest),
+        "moveover" => cmd_moveover(rest),
         "effects" => cmd_effects(rest),
         "serve" => match serve::serve(ui_port) {
             Ok(()) => 0,
@@ -214,6 +215,63 @@ fn cmd_run(args: &[String]) -> i32 {
     }
 }
 
+/// Move a set off VB-Matrix. `plan` only reads; `apply` writes a new file and leaves the old one.
+fn cmd_moveover(args: &[String]) -> i32 {
+    let usage = "usage: etcher-cli moveover plan --session FILE [--map FILE], apply --session FILE --out FILE [--map FILE], or undo";
+    let verb = args.first().map(String::as_str).unwrap_or("");
+    if verb == "undo" {
+        return say("Nothing to undo: the old set file was never changed. Open it again.");
+    }
+    let (mut from, mut out, mut map) = (None, None, None);
+    for pair in args.get(1..).unwrap_or(&[]).chunks(2) {
+        let slot = match pair[0].as_str() {
+            "--session" => &mut from,
+            "--out" => &mut out,
+            "--map" => &mut map,
+            other => return fail(format!("moveover does not know {other}")),
+        };
+        *slot = pair.get(1).cloned();
+    }
+    let (Some(from), true) = (from, verb == "plan" || (verb == "apply" && out.is_some())) else { return fail(usage.into()) };
+    let read = |p: &str| std::fs::read_to_string(p).map_err(|e| format!("cannot read {p}: {e}"));
+    let planned = read(&from).and_then(|raw| {
+        let set: Value = serde_json::from_str(raw.trim_start_matches('\u{feff}')).map_err(|e| format!("{from} is not a set file: {e}"))?;
+        let map = match &map {
+            Some(p) => moveover::Map::read(&read(p)?)?,
+            None => moveover::Map::default(),
+        };
+        let seen = seen_devices();
+        let ends: Vec<_> = seen.iter().map(|d| matrixmap::Endpoint { name: &d.name, render: d.render }).collect();
+        let paths = moveover::matrix_driver(&set).and_then(|d| matrixmap::current(&d, &ends));
+        Ok((moveover::plan(&set, &map, paths.as_ref())?, seen))
+    });
+    let (plan, seen) = match planned {
+        Ok(p) => p,
+        Err(e) => return fail(e),
+    };
+    if let Some(out) = out.filter(|_| verb == "apply") {
+        return match moveover::apply(&plan).and_then(|set| moveover::write_new(out.as_ref(), &set)) {
+            Ok(()) => {
+                for d in &plan.devices {
+                    println!("Needs a {} device \"{}\" (id {})", d.kind, d.name, d.id);
+                }
+                say(&format!("Wrote {out}. {from} is unchanged, so there is nothing to undo."))
+            }
+            Err(e) => fail(e),
+        };
+    }
+    // Names and Windows' own defaults only. This never asks the device host, and never changes a Windows setting.
+    let picks = moveover::picks(&plan, &seen, &[]);
+    print!("{}", moveover::words(&plan, &picks));
+    let all = json!({ "changes": plan.changes, "devices": plan.devices, "windows": picks });
+    say(&format!("\n{}", serde_json::to_string_pretty(&all).unwrap_or_default()))
+}
+
+fn seen_devices() -> Vec<moveover::Seen> {
+    let found = wasapi::endpoints().unwrap_or_default();
+    found.into_iter().map(|e| moveover::Seen { render: e.flow == wasapi::Flow::Render, default: e.is_default, id: e.id, name: e.name }).collect()
+}
+
 /// List every effect Etcher has and its settings, or one in detail.
 fn cmd_effects(args: &[String]) -> i32 {
     match args.first() {
@@ -369,6 +427,10 @@ Works on its own
   effects [name]              every effect Etcher has, or one effect's settings
   run [--session FILE] [--effects FILE] [--seconds N]
                               play the mixer here in the terminal (0 = until Ctrl+C)
+  moveover plan --session FILE [--map FILE]
+                              what moving a set off VB-Matrix would change
+  moveover apply --session FILE --out FILE [--map FILE]
+                              write the moved set to a new file
   tone [--device NAME] [--seconds N]
                               silent test of the sound path
   pair --play NAME [--record NAME] [--seconds N]

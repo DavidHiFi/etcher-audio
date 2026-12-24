@@ -1,0 +1,57 @@
+# Compiles and tests the native rebuild, and draws every screen of its interface.
+name: Rebuild checks
+on:
+  push:
+    branches: [rebuild-checks]
+permissions:
+  contents: read
+concurrency:
+  group: rebuild-checks-${{ github.sha }}
+  cancel-in-progress: true
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: interface-tests
+            run: cargo test -p etcher-ui --no-fail-fast
+          - name: pictures
+            run: cargo run -p etcher-ui --release --example shots -- shots && cargo build -p etcher-ui --release --bins --example live && cp target/release/examples/live.exe target/release/etcher-ui.exe shots/
+          - name: drive
+            run: cargo build --release -p etcher --bin etcher-cli && cargo build --release -p etcher-ui --example drive && target/release/examples/drive.exe target/release/etcher-cli.exe shots
+          - name: drive-live-version
+            run: git fetch -q --depth 1 origin 3fba491a7c959623f6e519704c38ffc09e3a7ffc && git worktree add -q ../old 3fba491a7c959623f6e519704c38ffc09e3a7ffc && cargo build --release --manifest-path ../old/Cargo.toml --target-dir ../oldtarget --bin etcher-cli && cargo build --release -p etcher-ui --example drive && target/release/examples/drive.exe ../oldtarget/release/etcher-cli.exe shots
+          - name: effects
+            run: cargo test --release -p etcher-fx --no-fail-fast
+          - name: engine
+            run: cargo test --release -p etcher --lib --bin Etcher --test contract --no-fail-fast && cargo build --release -p etcher --bin etcher-cli && mkdir -p shots && cp target/release/etcher-cli.exe shots/
+          - name: device-host
+            run: cargo test -p etcher-devhost --no-fail-fast && cargo build --release -p etcher-devhost --bins --example probe && mkdir -p shots && cp target/release/etcher-devhost.exe target/release/examples/probe.exe shots/
+    name: ${{ matrix.name }}
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: ${{ matrix.name }}
+          cache-on-failure: true
+      - name: Run
+        shell: bash
+        run: |
+          set -o pipefail
+          { ${{ matrix.run }}; } 2>&1 | tee log.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: ${{ matrix.name }}
+          path: |
+            log.txt
+            shots
+          retention-days: 3

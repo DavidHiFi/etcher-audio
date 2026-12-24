@@ -1,0 +1,10 @@
+[package]
+name = "etcher-fx"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "Etcher's built-in sound effects. Plain Rust, no plug-ins needed."
+publish = false
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }

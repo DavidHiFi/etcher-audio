@@ -16,6 +16,8 @@ pub mod mcp;
 pub mod midi;
 pub mod miditrack;
 pub mod mixer;
+pub mod moveover;
+pub mod own;
 pub mod pool;
 pub mod probe;
 pub mod procs;

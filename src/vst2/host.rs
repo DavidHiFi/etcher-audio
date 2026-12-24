@@ -280,6 +280,8 @@ pub struct Instance {
     pub name: String,
     pub facts: Facts,
     pub latency: AtomicU32,
+    /// Its own window is open.
+    pub window: std::sync::atomic::AtomicBool,
     /// Held while the plugin runs, saves or loads settings: plugins do not
     /// expect those at the same moment.
     lock: Mutex<()>,
@@ -345,6 +347,7 @@ impl Instance {
                 name: String::new(),
                 facts: Facts::default(),
                 latency: AtomicU32::new(0),
+                window: std::sync::atomic::AtomicBool::new(false),
                 lock: Mutex::new(()),
                 state_warning: String::new(),
                 started: false,
@@ -1072,6 +1075,7 @@ mod tests {
                 name: "fake".into(),
                 facts: Facts { inputs, outputs, ..Default::default() },
                 latency: AtomicU32::new(0),
+                window: std::sync::atomic::AtomicBool::new(false),
                 lock: Mutex::new(()),
                 state_warning: String::new(),
                 started: false,

@@ -4,6 +4,7 @@
 
 pub mod catalogue;
 pub mod effects;
+pub mod screens;
 
 pub use effects::{set_looper_max_ms, set_repeat_history_ms, set_tempo_bpm, tempo_bpm};
 
@@ -11,7 +12,7 @@ use effects::Effect;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 
 fn yes() -> bool {
@@ -123,6 +124,10 @@ pub struct EffectCfg {
     /// Group: its macro knobs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub macros: Vec<MacroCfg>,
+    /// LFO, Envelope Follower and Shaper: the settings they move, anywhere in
+    /// the same chain.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub maps: Vec<MacroMap>,
 }
 
 /// Hand-written so `sc_post` defaults to a post-fader tap (its serde
@@ -147,6 +152,7 @@ impl Default for EffectCfg {
             instrument: false,
             effects: Vec::new(),
             macros: Vec::new(),
+            maps: Vec::new(),
         }
     }
 }
@@ -218,9 +224,49 @@ fn assign_ids_in(effects: &mut [EffectCfg], seen: &mut std::collections::HashSet
         if !e.macros.is_empty() {
             follow_steps(e, &inside);
         }
+        if !inside.is_empty() {
+            let here = ids_in(&e.effects);
+            each_mover(&mut e.effects, &mut |maps| {
+                for map in maps.iter_mut().filter(|m| !here.contains(&m.step)) {
+                    if let Some((_, new)) = inside.iter().find(|(old, _)| !old.trim().is_empty() && *old == map.step) {
+                        map.step = new.clone();
+                    }
+                }
+            });
+        }
         renamed.extend(inside);
     }
     renamed
+}
+
+fn ids_in(effects: &[EffectCfg]) -> std::collections::HashSet<String> {
+    let mut ids = std::collections::HashSet::new();
+    fn walk(effects: &[EffectCfg], ids: &mut std::collections::HashSet<String>) {
+        for e in effects {
+            ids.insert(e.id.clone());
+            walk(&e.effects, ids);
+        }
+    }
+    walk(effects, &mut ids);
+    ids
+}
+
+/// Run `f` on the targets of every device that moves others.
+fn each_mover(effects: &mut [EffectCfg], f: &mut dyn FnMut(&mut Vec<MacroMap>)) {
+    for e in effects {
+        if !e.maps.is_empty() {
+            f(&mut e.maps);
+        }
+        each_mover(&mut e.effects, f);
+    }
+}
+
+/// Give every step of a whole chain its id, and let go of targets that are no
+/// longer in it.
+fn assign_chain_ids(c: &mut ChainCfg) {
+    assign_ids_in(&mut c.effects, &mut Default::default());
+    let here = ids_in(&c.effects);
+    each_mover(&mut c.effects, &mut |maps| maps.retain(|m| here.contains(&m.step)));
 }
 
 /// Point a rack's macros at the steps' new ids, and drop what pointed at a
@@ -293,28 +339,52 @@ fn check_macros(chain: &str, rack: &EffectCfg) -> Result<(), String> {
         }
         for map in &m.maps {
             let step = step_by_id(&rack.effects, &map.step).ok_or_else(|| format!("{}: the device it moves is not in this rack", at(i)))?;
-            let k = catalogue::find(&step.kind).ok_or_else(|| format!("{}: only Etcher's own devices can be moved by a macro", at(i)))?;
-            let p = k.params.iter().find(|p| p.id == map.param).ok_or_else(|| format!("{}: {} has no setting called \"{}\"", at(i), k.name, map.param))?;
-            if !macro_can_hold(k.id, p.id) {
-                return Err(format!("{}: {} \"{}\" is a button, so a macro cannot hold it", at(i), k.name, p.label));
+            check_map(step, map).map_err(|e| format!("{}: {e}", at(i)))?;
+        }
+    }
+    Ok(())
+}
+
+fn check_map(step: &EffectCfg, map: &MacroMap) -> Result<(), String> {
+    let k = catalogue::find(&step.kind).ok_or("only Etcher's own devices can be moved")?;
+    let p = k.params.iter().find(|p| p.id == map.param).ok_or_else(|| format!("{} has no setting called \"{}\"", k.name, map.param))?;
+    if !macro_can_hold(k.id, p.id) {
+        return Err(format!("{} \"{}\" is a button, so it cannot be held", k.name, p.label));
+    }
+    if ![map.min, map.max].iter().all(|v| (p.min..=p.max).contains(v)) {
+        return Err(format!("{} \"{}\" goes from {} to {}", k.name, p.label, p.min, p.max));
+    }
+    Ok(())
+}
+
+/// The devices that move others may reach any device in their own chain.
+fn check_movers(chain: &str, all: &[EffectCfg], effects: &[EffectCfg]) -> Result<(), String> {
+    for e in effects {
+        if !e.maps.is_empty() {
+            let at = |why: &str| format!("chain \"{chain}\": {} {why}", if e.label.is_empty() { &e.kind } else { &e.label });
+            if !etcher_fx::MOVERS.contains(&e.kind.as_str()) {
+                return Err(at("cannot move other settings"));
             }
-            if ![map.min, map.max].iter().all(|v| (p.min..=p.max).contains(v)) {
-                return Err(format!("{}: {} \"{}\" goes from {} to {}", at(i), k.name, p.label, p.min, p.max));
+            if e.maps.len() > MAX_MACRO_MAPS {
+                return Err(at(&format!("can move at most {MAX_MACRO_MAPS} settings")));
+            }
+            for map in &e.maps {
+                let step = step_by_id(all, &map.step).ok_or_else(|| at("moves a device that is not in this chain"))?;
+                check_map(step, map).map_err(|w| at(&format!(": {w}")))?;
             }
         }
+        check_movers(chain, all, &e.effects)?;
     }
     Ok(())
 }
 
 fn assign_file_ids(f: &mut FxFile) {
     for c in &mut f.chains {
-        let mut seen = std::collections::HashSet::new();
-        assign_ids_in(&mut c.effects, &mut seen);
+        assign_chain_ids(c);
     }
     for p in &mut f.presets {
         for c in &mut p.chains {
-            let mut seen = std::collections::HashSet::new();
-            assign_ids_in(&mut c.effects, &mut seen);
+            assign_chain_ids(c);
         }
     }
 }
@@ -454,7 +524,8 @@ fn check_chain(c: &ChainCfg) -> Result<(), String> {
     if c.name.trim().is_empty() {
         return Err("a chain needs a name".into());
     }
-    check_effects(&c.name, &c.effects, 0)
+    check_effects(&c.name, &c.effects, 0)?;
+    check_movers(&c.name, &c.effects, &c.effects)
 }
 
 pub(crate) fn check_effects(chain: &str, effects: &[EffectCfg], depth: usize) -> Result<(), String> {
@@ -466,8 +537,8 @@ pub(crate) fn check_effects(chain: &str, effects: &[EffectCfg], depth: usize) ->
         // Noise gate and a VST3 plugin (whose sidechain bus the host feeds);
         // anywhere else it is a hand-edited file mistake. Any strip id is
         // allowed (a deleted one just falls back at mix time).
-        if (!e.sc_src.trim().is_empty() || !e.sc_post) && e.kind != "tube-compressor" && e.kind != "gate" && !e.is_plugin() {
-            return Err(format!("chain \"{chain}\", effect {}: only the Tube compressor, Noise gate and a VST3 plugin can listen to another track", i + 1));
+        if (!e.sc_src.trim().is_empty() || !e.sc_post) && !catalogue::hears_others(&e.kind) && !e.is_plugin() {
+            return Err(format!("chain \"{chain}\", effect {}: this effect cannot listen to another track", i + 1));
         }
         if !e.macros.is_empty() && !e.is_group() {
             return Err(format!("chain \"{chain}\", effect {}: only a rack can have macros", i + 1));
@@ -523,7 +594,9 @@ pub(crate) fn check_effects(chain: &str, effects: &[EffectCfg], depth: usize) ->
             }
             continue;
         }
-        if !e.uid.is_empty() || !e.path.is_empty() || !e.state.is_empty() || !e.ctrl.is_empty() {
+        // The reverb's path is the recording it takes its room from.
+        let own_sound = e.kind == "hybrid-reverb";
+        if !e.uid.is_empty() || (!e.path.is_empty() && !own_sound) || !e.state.is_empty() || !e.ctrl.is_empty() {
             return Err(format!("chain \"{chain}\", effect {}: only a plugin step can carry plugin settings", i + 1));
         }
         let k = catalogue::find(&e.kind)
@@ -686,8 +759,58 @@ pub fn seed() -> FxFile {
 static NEXT_EDITOR_REVISION: AtomicU64 = AtomicU64::new(1);
 
 /// The shared, live copy of effects.json. The router reads it; the app edits it.
+/// One chain as the mix plays it, worked out where the edit was made.
+struct Ready {
+    /// The bank version that last changed this chain.
+    rev: u64,
+    /// The chain as saved, to tell whether an edit touched it.
+    saved: ChainCfg,
+    /// The steps with every macro's knob put onto the settings it moves.
+    effects: Vec<EffectCfg>,
+    /// Every sidechain pick: place, strip id, post-fader?
+    sc_wants: Vec<(Vec<usize>, String, bool)>,
+}
+
+impl Ready {
+    fn new(rev: u64, saved: &ChainCfg) -> Arc<Self> {
+        let mut effects = saved.effects.clone();
+        resolve_macros(&mut effects);
+        let mut sc_wants = Vec::new();
+        sc_collect(&effects, &mut Vec::new(), &mut sc_wants);
+        Arc::new(Ready { rev, saved: saved.clone(), effects, sc_wants })
+    }
+}
+
+/// What the mix thread reads: small, and its lock is only ever held to swap it.
+#[derive(Default)]
+struct Playing {
+    /// By lower-cased name.
+    chains: std::collections::HashMap<String, Arc<Ready>>,
+    sc_sources: Arc<std::collections::HashSet<String>>,
+}
+
+impl Playing {
+    /// The next one, keeping every chain the edit left alone as it is.
+    fn next(&self, f: &FxFile, rev: u64) -> Self {
+        let mut chains = std::collections::HashMap::with_capacity(f.chains.len());
+        for c in &f.chains {
+            chains.entry(c.name.to_lowercase()).or_insert_with_key(|k| match self.chains.get(k) {
+                Some(r) if r.saved == *c => Arc::clone(r),
+                _ => Ready::new(rev, c),
+            });
+        }
+        let mut sc = std::collections::HashSet::new();
+        for c in f.chains.iter().chain(f.presets.iter().flat_map(|p| p.chains.iter())) {
+            sc_source_set(&c.effects, &mut sc);
+        }
+        let sc_sources = if *self.sc_sources == sc { Arc::clone(&self.sc_sources) } else { Arc::new(sc) };
+        Playing { chains, sc_sources }
+    }
+}
+
 pub struct Bank {
     file: RwLock<FxFile>,
+    playing: RwLock<Playing>,
     version: AtomicU64,
     editor_revision: AtomicU64,
     /// Every chain passes sound through untouched.
@@ -701,13 +824,26 @@ pub struct Bank {
     watch: std::sync::Mutex<Option<Arc<dyn Fn(&FxFile, &FxFile) + Send + Sync>>>,
 }
 
+/// Reads the recording of a room for the reverb, at the rate the engine runs.
+fn open_room(file: &str, rate: u32) -> Result<Vec<[f32; 2]>, String> {
+    let read = || -> Result<Vec<[f32; 2]>, String> {
+        let a = crate::clips::decode_file(std::path::Path::new(file))?;
+        let data = crate::wav::resample(&a.data, a.rate, rate, 2)?;
+        Ok(data.chunks_exact(2).map(|x| [x[0], x[1]]).collect())
+    };
+    read().inspect_err(|e| crate::applog::warn("effects", &format!("The reverb plays its built-in room, because its recording did not open: {e}")))
+}
+
 pub type Watch = Box<dyn Fn(&FxFile, &FxFile) + Send + Sync>;
 
 impl Bank {
     pub fn new(mut file: FxFile, path: Option<PathBuf>) -> Arc<Self> {
+        etcher_fx::set_opener(open_room);
         assign_file_ids(&mut file);
+        let playing = Playing::default().next(&file, 1);
         Arc::new(Self {
             file: RwLock::new(file),
+            playing: RwLock::new(playing),
             version: AtomicU64::new(1),
             editor_revision: AtomicU64::new(NEXT_EDITOR_REVISION.fetch_add(1, Ordering::Relaxed)),
             bypass: AtomicBool::new(false),
@@ -760,20 +896,10 @@ impl Bank {
     /// Every strip id a compressor or gate anywhere in the file listens to
     /// (preset chains included, in case one is applied later). The mixer
     /// captures taps only for these, recomputed when the version changes.
-    /// None at once when an edit is being saved, so the mix thread never
-    /// waits on the app (the caller retries next block).
-    pub fn sc_sources(&self) -> Option<std::collections::HashSet<String>> {
-        let g = self.file.try_read().ok()?;
-        let mut out = std::collections::HashSet::new();
-        for c in &g.chains {
-            sc_source_set(&c.effects, &mut out);
-        }
-        for p in &g.presets {
-            for c in &p.chains {
-                sc_source_set(&c.effects, &mut out);
-            }
-        }
-        Some(out)
+    /// None at once when an edit is landing, so the mix thread never waits on
+    /// the app (the caller retries next block).
+    pub fn sc_sources(&self) -> Option<Arc<std::collections::HashSet<String>>> {
+        Some(Arc::clone(&self.playing.try_read().ok()?.sc_sources))
     }
 
     pub fn chain(&self, name: &str) -> Option<ChainCfg> {
@@ -789,11 +915,11 @@ impl Bank {
         Some((file.chain(name)?.clone(), self.editor_revision()))
     }
 
-    /// Like `chain`, but None at once when an edit is being saved, so the mix
-    /// thread never waits on the app. The inner None means no such chain.
-    fn try_chain(&self, name: &str) -> Option<Option<ChainCfg>> {
-        let g = self.file.try_read().ok()?;
-        Some(g.chain(name).cloned())
+    /// The chain as it plays, by lower-cased name, or None at once when an edit
+    /// is landing, so the mix thread never waits on the app. The inner None
+    /// means no such chain.
+    fn try_ready(&self, name: &str) -> Option<Option<Arc<Ready>>> {
+        Some(self.playing.try_read().ok()?.chains.get(name).cloned())
     }
 
     /// Change the file, check it, save it, and tell running chains.
@@ -845,7 +971,12 @@ impl Bank {
             self.editor_revision.store(NEXT_EDITOR_REVISION.fetch_add(1, Ordering::Relaxed), Ordering::Release);
         }
         if changed {
-            self.version.fetch_add(1, Ordering::AcqRel);
+            let rev = self.version.load(Ordering::Acquire) + 1;
+            let next = self.playing.read().unwrap_or_else(|e| e.into_inner()).next(&g, rev);
+            let was = std::mem::replace(&mut *self.playing.write().unwrap_or_else(|e| e.into_inner()), next);
+            drop(was);
+            // Last, so whoever sees the new number finds the new chains.
+            self.version.store(rev, Ordering::Release);
         }
         if tell && changed {
             let new = g.clone();
@@ -880,6 +1011,10 @@ pub struct ChainLive {
     /// How long each top-level step holds the sound back, in ms: the raw
     /// latency sum. A bypassed chain plays dry, so the page hides it then.
     pub latency_ms: Vec<f32>,
+    /// How long each top-level step usually takes to work out one block, ms.
+    pub cost_ms: Vec<f32>,
+    /// Which top-level steps sleep: every plugin that is on in them does.
+    pub asleep: Vec<bool>,
 }
 
 /// Stands in for a catalogue kind that has no constructor, so the slot
@@ -890,6 +1025,59 @@ struct PassThrough;
 impl Effect for PassThrough {
     fn set(&mut self, _p: &[f32]) {}
     fn process(&mut self, _buf: &mut [f32]) {}
+}
+
+/// Seconds of silence, in and out, before a plugin sleeps. 0: never.
+static SLEEP_S: AtomicU32 = AtomicU32::new(30);
+/// Let switched-off plugins go instead of keeping them ready.
+static UNLOAD_OFF: AtomicBool = AtomicBool::new(false);
+
+#[cfg(test)]
+thread_local! {
+    /// A test's own answer to the two settings above, so tests that run at
+    /// the same moment never change each other's.
+    static TEST_NAP: std::cell::Cell<Option<(u32, bool)>> = const { std::cell::Cell::new(None) };
+}
+
+pub fn set_plugin_sleep_s(s: u32) {
+    SLEEP_S.store(s, Ordering::Relaxed);
+}
+
+pub fn set_plugin_unload_off(on: bool) {
+    UNLOAD_OFF.store(on, Ordering::Relaxed);
+}
+
+fn plugin_sleep_s() -> u32 {
+    #[cfg(test)]
+    if let Some((s, _)) = TEST_NAP.with(|t| t.get()) {
+        return s;
+    }
+    SLEEP_S.load(Ordering::Relaxed)
+}
+
+fn plugin_unload_off() -> bool {
+    #[cfg(test)]
+    if let Some((_, u)) = TEST_NAP.with(|t| t.get()) {
+        return u;
+    }
+    UNLOAD_OFF.load(Ordering::Relaxed)
+}
+
+/// Below this (-100 dB) a block counts as silent.
+const SILENT: f32 = 1e-5;
+
+/// Stops at the first sample that sounds, so a playing strip pays nothing.
+/// A broken number counts as sound.
+fn silent(buf: &[f32]) -> bool {
+    buf.iter().all(|x| x.abs() < SILENT)
+}
+
+/// How long a step has been silent, whether it sleeps, and what it costs.
+#[derive(Default)]
+struct Nap {
+    quiet: u64,
+    asleep: bool,
+    cost: f32,
 }
 
 struct Slot {
@@ -915,6 +1103,7 @@ struct Slot {
     /// Frames this step has waited, switched on, for a plugin in it to
     /// finish loading before it fades in (see `waits`).
     waited: u64,
+    nap: Nap,
 }
 
 /// The longest a step switched on waits for its plugins before it fades in
@@ -968,16 +1157,25 @@ impl Slot {
         }
         if self.level == 0.0 && target == 0.0 {
             self.listen(buf);
+            self.rest();
+            if !self.on && plugin_unload_off() {
+                self.unload();
+            }
             return;
         }
         if self.level == 1.0 && target == 1.0 {
-            self.apply(buf, ch, step);
+            if self.is_plugin() {
+                self.run_plugin(buf, ch, step);
+            } else {
+                self.timed(buf, ch, step);
+            }
             return;
         }
+        self.wake();
         let mut dry = std::mem::take(&mut self.dry);
         dry.clear();
         dry.extend_from_slice(buf);
-        self.apply(buf, ch, step);
+        self.timed(buf, ch, step);
         for (f, fr) in buf.chunks_mut(ch).enumerate() {
             self.level = if target > self.level { (self.level + step).min(1.0) } else { (self.level - step).max(0.0) };
             for (c, x) in fr.iter_mut().enumerate() {
@@ -986,6 +1184,94 @@ impl Slot {
             }
         }
         self.dry = dry;
+    }
+
+    fn is_plugin(&self) -> bool {
+        self.kind == "plugin" || self.kind == "vst2"
+    }
+
+    fn timed(&mut self, buf: &mut [f32], ch: usize, step: f32) {
+        let t = std::time::Instant::now();
+        self.apply(buf, ch, step);
+        let ms = t.elapsed().as_secs_f32() * 1000.0;
+        self.nap.cost += (ms - self.nap.cost) * 0.05;
+        if let Some(fx) = &mut self.fx {
+            fx.report(self.nap.cost, false);
+        }
+    }
+
+    /// A plugin at full level. After enough silence in and out it is not
+    /// called at all; the first block with sound, a note or a new setting
+    /// goes through it whole. It wakes with the silence it fell asleep in
+    /// still in its memory, so nothing jumps.
+    fn run_plugin(&mut self, buf: &mut [f32], ch: usize, step: f32) {
+        // `step` is one 10 ms fade, so 100 / step is the sample rate.
+        let after = (plugin_sleep_s() as f64 * 100.0 / step.max(f32::MIN_POSITIVE) as f64) as u64;
+        let still = after > 0 && silent(buf) && silent(&self.sc);
+        if self.nap.asleep {
+            if still && !self.fx.as_mut().is_some_and(|fx| fx.busy()) {
+                self.sc.clear();
+                buf.fill(0.0);
+                return;
+            }
+            self.wake();
+        }
+        self.timed(buf, ch, step);
+        if !still || !silent(buf) {
+            self.nap.quiet = 0;
+            return;
+        }
+        self.nap.quiet += (buf.len() / ch.max(1)) as u64;
+        let Some(fx) = &mut self.fx else { return };
+        // Sound still inside it (its delay, a tail longer than the wait) counts.
+        let wait = after.max(fx.tail() as u64) + fx.latency_samples() as u64;
+        if self.nap.quiet >= wait && !fx.busy() {
+            self.nap.asleep = true;
+            self.nap.cost = 0.0;
+            fx.report(0.0, true);
+        }
+    }
+
+    fn wake(&mut self) {
+        self.nap.quiet = 0;
+        self.nap.asleep = false;
+    }
+
+    /// Switched off or bypassed: it costs nothing and does not sleep either.
+    fn rest(&mut self) {
+        self.nap.quiet = 0;
+        if self.nap.asleep || self.nap.cost != 0.0 {
+            self.nap = Nap::default();
+            if let Some(fx) = &mut self.fx {
+                fx.report(0.0, false);
+            }
+            for c in self.children.iter_mut() {
+                c.rest();
+            }
+        }
+    }
+
+    /// Let every plugin in a switched-off step go. Each one is released on
+    /// the plugin thread; one with an unsaved change from its own window
+    /// stays until that is saved.
+    fn unload(&mut self) {
+        if self.is_plugin() && self.fx.as_ref().is_some_and(|fx| fx.can_unload()) {
+            self.fx = None;
+        }
+        for c in self.children.iter_mut() {
+            c.unload();
+        }
+    }
+
+    /// (has a plugin that is on, all of those sleep)
+    fn sleeping(&self) -> (bool, bool) {
+        if !self.on {
+            return (false, true);
+        }
+        if self.is_plugin() {
+            return (true, self.nap.asleep);
+        }
+        self.children.iter().map(Slot::sleeping).fold((false, true), |a, b| (a.0 | b.0, a.1 & b.1))
     }
 
     /// Whether a step just switched on keeps waiting, dry, for a plugin in it
@@ -1043,7 +1329,9 @@ impl Slot {
 
     /// Start built-in effects fresh after a blow-up. Plugins keep going.
     fn reset(&mut self, rate: f32, ch: usize) {
-        if self.fx.is_some() {
+        // A device that only shows the sound has nothing to clear, and the
+        // window is watching this very copy of it.
+        if self.fx.as_ref().is_some_and(|f| f.tap().is_none()) {
             if let Some(fx) = effects::make(&self.kind, rate, ch) {
                 self.fx = Some(fx);
             }
@@ -1120,7 +1408,7 @@ fn find_instrument_path(slots: &[Slot], anc_on: bool, instruments_only: bool) ->
 /// calls an instrument, looking into groups in order. When nothing is
 /// classified (an old file, a plugin the scan has not seen), the first
 /// switched-on plugin step plays instead, as before.
-fn first_instrument(slots: &mut [Slot]) -> Option<&mut Box<dyn Effect>> {
+fn first_instrument(slots: &mut [Slot]) -> Option<&mut Slot> {
     // Two passes over the tree (instruments first, then any plugin step),
     // each found immutably as a slot path; the mutable borrow is taken
     // once, along that path. Searching mutably twice cannot be expressed:
@@ -1131,7 +1419,7 @@ fn first_instrument(slots: &mut [Slot]) -> Option<&mut Box<dyn Effect>> {
     for (depth, &idx) in path.iter().enumerate() {
         let slot = &mut level[idx];
         if depth == last {
-            return slot.fx.as_mut();
+            return Some(slot);
         }
         level = &mut slot.children;
     }
@@ -1142,8 +1430,12 @@ fn first_instrument(slots: &mut [Slot]) -> Option<&mut Box<dyn Effect>> {
 pub struct Chain {
     pub name: String,
     rate: f32,
+    /// The name as the bank looks it up.
+    low: String,
     ch: usize,
     version: u64,
+    /// The bank version whose edit these slots were built from (0: none).
+    rev: u64,
     slots: Vec<Slot>,
     /// Every sidechain pick in this chain (place, strip id, post-fader?),
     /// rebuilt with the slots on each sync.
@@ -1169,6 +1461,63 @@ pub struct Chain {
     /// start-up only waits for what plays, and every rack switched on later
     /// already has its plugins, with their saved sound, ready (as in Ableton).
     load_parked: bool,
+    /// "Unload when switched off" as this chain last saw it.
+    unload_off: bool,
+    /// Devices whose settings another device is moving.
+    moved: Vec<Moved>,
+}
+
+/// One device whose settings an LFO, Envelope Follower or Shaper moves.
+struct Moved {
+    path: Vec<usize>,
+    now: Vec<f32>,
+    by: Vec<Mover>,
+}
+
+struct Mover {
+    out: Arc<etcher_fx::modulate::Drive>,
+    /// Which setting, by its place in the catalogue.
+    i: usize,
+    p: catalogue::P,
+    min: f32,
+    max: f32,
+}
+
+/// Where a step sits, and its settings.
+fn place_of<'a>(effects: &'a [EffectCfg], id: &str, at: &mut Vec<usize>) -> Option<&'a EffectCfg> {
+    for (i, e) in effects.iter().enumerate() {
+        at.push(i);
+        if e.id == id {
+            return Some(e);
+        }
+        if let Some(found) = place_of(&e.effects, id, at) {
+            return Some(found);
+        }
+        at.pop();
+    }
+    None
+}
+
+/// Every setting the switched-on movers in `effects` reach.
+fn wire(all: &[EffectCfg], effects: &[EffectCfg], slots: &[Slot], out: &mut Vec<Moved>) {
+    for (e, s) in effects.iter().zip(slots).filter(|(e, _)| e.on) {
+        wire(all, &e.effects, &s.children, out);
+        if e.maps.is_empty() {
+            continue;
+        }
+        let Some(drive) = s.fx.as_ref().and_then(|f| f.drive()) else { continue };
+        for map in &e.maps {
+            let mut path = Vec::new();
+            let Some(step) = place_of(all, &map.step, &mut path) else { continue };
+            let Some(k) = catalogue::find(&step.kind) else { continue };
+            let Some(i) = k.params.iter().position(|p| p.id == map.param) else { continue };
+            let mover = Mover { out: drive.clone(), i, p: k.params[i], min: map.min, max: map.max };
+            match out.iter_mut().find(|m| m.path == path) {
+                Some(m) => m.by.push(mover),
+                None => out.push(Moved { path, now: step.values(), by: vec![mover] }),
+            }
+        }
+    }
 }
 
 /// Whether any plugin step in these slots was left unloaded.
@@ -1189,9 +1538,11 @@ impl Chain {
     pub fn new(name: &str, rate: u32, ch: usize) -> Self {
         Self {
             name: name.into(),
+            low: name.to_lowercase(),
             rate: rate as f32,
             ch: ch.max(1),
             version: 0,
+            rev: 0,
             slots: Vec::new(),
             sc_wants: Vec::new(),
             step: 1.0 / (rate as f32 * 0.01).max(1.0),
@@ -1205,6 +1556,31 @@ impl Chain {
             blowup_warned: false,
             parked: false,
             load_parked: false,
+            unload_off: plugin_unload_off(),
+            moved: Vec::new(),
+        }
+    }
+
+    /// Put what the movers say onto the settings they reach. Building the
+    /// chain has just put every setting back to its own value, so a mover
+    /// that was switched off or removed leaves nothing behind.
+    fn steer(&mut self) {
+        for m in &mut self.moved {
+            let mut changed = false;
+            for by in &m.by {
+                let at = by.out.value();
+                if !at.is_finite() {
+                    continue;
+                }
+                let v = by.p.clamp(etcher_fx::modulate::between(by.p.min, by.p.max, by.min, by.max, at));
+                changed |= m.now[by.i] != v;
+                m.now[by.i] = v;
+            }
+            if changed {
+                if let Some(fx) = slot_at_mut(&mut self.slots, &m.path).and_then(|s| s.fx.as_mut()) {
+                    fx.set(&m.now);
+                }
+            }
         }
     }
 
@@ -1266,26 +1642,41 @@ impl Chain {
         // Once the strip plays, wake the plugins it parked: one rebuild
         // with nothing changed but that.
         let wake = self.warmed && self.parked && !self.load_parked;
+        // The setting went back to keeping them ready: load them again.
+        let unload_off = plugin_unload_off();
+        let wake = wake || (self.unload_off && !unload_off && self.warmed);
         if v == self.version && !wake {
+            self.unload_off = unload_off;
             return;
         }
-        // While the app is saving an edit, keep playing the old chain and look
-        // again next block.
-        let Some(cfg) = bank.try_chain(&self.name) else { return };
+        // While an edit is landing, keep playing the old chain and look again
+        // next block.
+        let Some(ready) = bank.try_ready(&self.low) else { return };
+        let prev = self.version;
+        self.version = v;
+        // An edit to another chain changes nothing here.
+        let rev = ready.as_ref().map_or(0, |r| r.rev);
+        if prev != 0 && rev == self.rev && self.found == ready.is_some() && !wake {
+            return;
+        }
+        self.unload_off = unload_off;
         if wake {
             self.load_parked = true;
         }
-        let prev = self.version;
-        self.version = v;
-        self.found = cfg.is_some();
-        let mut cfg = cfg.unwrap_or_default();
-        resolve_macros(&mut cfg.effects);
+        let edited = prev != 0 && rev != self.rev;
+        self.rev = rev;
+        self.found = ready.is_some();
+        let effects = ready.as_ref().map_or(&[][..], |r| &r.effects);
         let old = std::mem::take(&mut self.slots);
-        self.slots = self.build(&cfg.effects, old, &[], true);
+        self.slots = self.build(effects, old, &[], true);
+        self.moved.clear();
+        wire(effects, effects, &self.slots, &mut self.moved);
+        self.steer();
         self.parked = any_parked(&self.slots);
         self.sc_wants.clear();
-        let mut at = Vec::new();
-        sc_collect(&cfg.effects, &mut at, &mut self.sc_wants);
+        if let Some(r) = &ready {
+            self.sc_wants.extend_from_slice(&r.sc_wants);
+        }
         // No kept slot may still hold last block's sidechain sound: a pick
         // this sync removed (or moved) must not keep ducking.
         clear_sc(&mut self.slots);
@@ -1294,8 +1685,8 @@ impl Chain {
         // them. Harmless on a fresh plugin, and skipped on the first sync,
         // when nothing has played yet, and on a wake, which changes nothing
         // that plays.
-        if prev != 0 && prev != v {
-            if let Some(fx) = first_instrument(&mut self.slots) {
+        if edited {
+            if let Some(fx) = first_instrument(&mut self.slots).and_then(|s| s.fx.as_mut()) {
                 fx.midi(&crate::miditrack::all_notes_off_events());
             }
         }
@@ -1308,6 +1699,9 @@ impl Chain {
         resolve_macros(&mut v);
         let old = std::mem::take(&mut self.slots);
         self.slots = self.build(&v, old, &[], true);
+        self.moved.clear();
+        wire(&v, &v, &self.slots, &mut self.moved);
+        self.steer();
         self.sc_wants.clear();
         let mut at = Vec::new();
         sc_collect(&v, &mut at, &mut self.sc_wants);
@@ -1375,7 +1769,7 @@ impl Chain {
                         // later slot's place in the chain.
                         Some(effects::make(&e.kind, self.rate, self.ch).unwrap_or_else(|| Box::new(PassThrough)))
                     };
-                    Slot { id: e.id.clone(), key: key.clone(), kind: e.kind.clone(), fx, children: Vec::new(), instrument: e.instrument, on: false, level: 0.0, dry: Vec::new(), sc: Vec::new(), waited: 0 }
+                    Slot { id: e.id.clone(), key: key.clone(), kind: e.kind.clone(), fx, children: Vec::new(), instrument: e.instrument, on: false, level: 0.0, dry: Vec::new(), sc: Vec::new(), waited: 0, nap: Nap::default() }
                 }
             };
             slot.id = e.id.clone();
@@ -1388,14 +1782,23 @@ impl Chain {
                 let kids = std::mem::take(&mut slot.children);
                 slot.children = self.build(&e.effects, kids, &path, live && e.on);
             } else if let Some(fx) = &mut slot.fx {
-                if e.is_plugin() || e.is_vst2() {
-                    fx.configure(e, &path);
-                } else {
+                if !e.is_plugin() && !e.is_vst2() {
                     fx.set(&e.values());
                 }
+                fx.configure(e, &path);
+            }
+            if let Some(tap) = slot.fx.as_ref().and_then(|f| f.tap()) {
+                let step = if e.id.is_empty() { path.iter().map(usize::to_string).collect::<Vec<_>>().join(".") } else { e.id.clone() };
+                screens::list(&self.name, &step, &tap);
+            }
+            if let Some(d) = slot.fx.as_ref().and_then(|f| f.drive()) {
+                let step = if e.id.is_empty() { path.iter().map(usize::to_string).collect::<Vec<_>>().join(".") } else { e.id.clone() };
+                screens::list_move(&self.name, &step, &d);
             }
             slot.on = e.on;
             slot.instrument = e.instrument;
+            // A changed setting may well be one that sounds.
+            slot.wake();
             out.push(slot);
         }
         out
@@ -1403,10 +1806,14 @@ impl Chain {
 
     /// Whether a plugin step is loaded now (see `build`).
     fn loads(&self, e: &EffectCfg, live: bool) -> bool {
-        self.load_parked || (live && e.on)
+        (self.load_parked && !self.unload_off) || (live && e.on)
     }
 
     fn load_plugin(&self, e: &EffectCfg, path: &[usize]) -> Box<dyn Effect> {
+        #[cfg(test)]
+        if e.name == "test-plug" {
+            return Box::new(crate::session::bench::TestPlug::new());
+        }
         if e.is_plugin() {
             Box::new(crate::vst3::live::PluginFx::new(&self.name, path, e, self.rate, self.ch))
         } else {
@@ -1439,6 +1846,7 @@ impl Chain {
         self.meter_in = self.meter_in.max(buf.iter().fold(0f32, |m, x| m.max(x.abs())));
         let (ch, step) = (self.ch, self.step);
         let hold = self.holding(bypass, buf.len() / ch);
+        self.steer();
         for s in self.slots.iter_mut() {
             s.run(buf, ch, step, bypass);
         }
@@ -1498,7 +1906,11 @@ impl Chain {
         // after the hold starts clean. The same peek `wait_ready` uses,
         // without `holding()`'s held/warmed/gate bookkeeping.
         let warming = self.version == 0 || self.slots.iter_mut().fold(false, |w, s| s.warming() | w);
-        if let Some(fx) = first_instrument(&mut self.slots) {
+        if let Some(s) = first_instrument(&mut self.slots) {
+            if !events.is_empty() {
+                s.wake();
+            }
+            let Some(fx) = &mut s.fx else { return };
             if warming {
                 fx.midi(&crate::miditrack::all_notes_off_events());
             } else {
@@ -1592,6 +2004,7 @@ impl Chain {
                 dry: Vec::new(),
                 sc: Vec::new(),
                 waited: 0,
+                nap: Nap::default(),
             })
             .collect();
         self.version = bank.version();
@@ -1617,6 +2030,10 @@ impl Chain {
         l.latency_ms.clear();
         let to_ms = 1000.0 / self.rate.max(1.0);
         l.latency_ms.extend(self.slots.iter().map(|s| s.latency_samples() as f32 * to_ms));
+        l.cost_ms.clear();
+        l.cost_ms.extend(self.slots.iter().map(|s| s.nap.cost));
+        l.asleep.clear();
+        l.asleep.extend(self.slots.iter().map(|s| s.sleeping() == (true, true)));
         self.meter_in *= 0.7;
         self.meter_out *= 0.7;
     }
@@ -2061,6 +2478,7 @@ mod tests {
             dry: Vec::new(),
             sc: Vec::new(),
             waited: 0,
+            nap: Nap::default(),
         }
     }
 
@@ -2077,6 +2495,7 @@ mod tests {
             dry: Vec::new(),
             sc: Vec::new(),
             waited: 0,
+            nap: Nap::default(),
         }
     }
 
@@ -2094,11 +2513,12 @@ mod tests {
             dry: Vec::new(),
             sc: Vec::new(),
             waited: 0,
+            nap: Nap::default(),
         }
     }
 
     fn group_slot(on: bool, children: Vec<Slot>) -> Slot {
-        Slot { id: String::new(), key: "group".into(), kind: "group".into(), fx: None, children, instrument: false, on, level: if on { 1.0 } else { 0.0 }, dry: Vec::new(), sc: Vec::new(), waited: 0 }
+        Slot { id: String::new(), key: "group".into(), kind: "group".into(), fx: None, children, instrument: false, on, level: if on { 1.0 } else { 0.0 }, dry: Vec::new(), sc: Vec::new(), waited: 0, nap: Nap::default() }
     }
 
     #[test]
@@ -2163,6 +2583,7 @@ mod tests {
             dry: Vec::new(),
             sc: Vec::new(),
             waited: 0,
+            nap: Nap::default(),
         }
     }
 
@@ -2282,7 +2703,7 @@ mod tests {
     fn slow_chain(bank: &Bank, loading: &std::sync::Arc<std::sync::atomic::AtomicBool>, on: bool) -> Chain {
         let mut c = Chain::new("Voice", 48_000, 2);
         c.version = bank.version();
-        c.slots = vec![Slot { id: String::new(), key: "plugin".into(), kind: "plugin".into(), fx: Some(Box::new(Slow(loading.clone()))), children: Vec::new(), instrument: false, on, level: if on { 1.0 } else { 0.0 }, dry: Vec::new(), sc: Vec::new(), waited: 0 }];
+        c.slots = vec![Slot { id: String::new(), key: "plugin".into(), kind: "plugin".into(), fx: Some(Box::new(Slow(loading.clone()))), children: Vec::new(), instrument: false, on, level: if on { 1.0 } else { 0.0 }, dry: Vec::new(), sc: Vec::new(), waited: 0, nap: Nap::default() }];
         c
     }
 
@@ -2357,6 +2778,7 @@ mod tests {
             dry: Vec::new(),
             sc: Vec::new(),
             waited: 0,
+            nap: Nap::default(),
         }];
         let notes = [
             Timed { offset: 0, ev: Ev::NoteOn { ch: 0, pitch: 60, vel: 100 } },
@@ -2493,7 +2915,7 @@ mod tests {
         c.version = bank.version();
         c.warmed = true;
         let seen: std::sync::Arc<std::sync::Mutex<Vec<usize>>> = Default::default();
-        let plugin = Slot { id: String::new(), key: "plugin".into(), kind: "plugin".into(), fx: Some(Box::new(Slow(loading.clone()))), children: Vec::new(), instrument: false, on: true, level: 1.0, dry: Vec::new(), sc: Vec::new(), waited: 0 };
+        let plugin = Slot { id: String::new(), key: "plugin".into(), kind: "plugin".into(), fx: Some(Box::new(Slow(loading.clone()))), children: Vec::new(), instrument: false, on: true, level: 1.0, dry: Vec::new(), sc: Vec::new(), waited: 0, nap: Nap::default() };
         c.slots = vec![group_slot(false, vec![plugin, probe_slot("reverb", 0.25, &seen)])];
         c
     }
@@ -2549,6 +2971,116 @@ mod tests {
         assert_eq!(c.slots[0].waited, 0);
     }
 
+    /// A chain "Nap" with one stand-in plugin (a delay with feedback).
+    fn nap_bank() -> std::sync::Arc<Bank> {
+        let mut f = seed();
+        let e: EffectCfg = serde_json::from_value(serde_json::json!({ "kind": "plugin", "id": "p1", "name": "test-plug", "uid": "000000000000000000000000000000A1", "on": true })).unwrap();
+        f.chains.push(ChainCfg { name: "Nap".into(), about: String::new(), effects: vec![e] });
+        Bank::new(f, None)
+    }
+
+    fn nap_switch(bank: &Bank, on: bool) {
+        bank.update(|f| {
+            f.chains.iter_mut().find(|c| c.name == "Nap").unwrap().effects[0].on = on;
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    /// `secs` of a tone (or silence) in 256-frame blocks; returns the sound
+    /// and how many blocks the plugin slept through.
+    fn nap_play(c: &mut Chain, bank: &Bank, secs: f32, level: f32) -> (Vec<f32>, usize) {
+        let (mut out, mut slept) = (Vec::new(), 0);
+        for b in 0..(secs * 48_000.0 / 256.0) as usize {
+            let mut v: Vec<f32> = (0..512).map(|i| ((b * 256 + i / 2) as f32 * 0.05).sin() * level).collect();
+            c.process(bank, &mut v);
+            slept += c.slots[0].nap.asleep as usize;
+            out.extend(v);
+        }
+        (out, slept)
+    }
+
+    #[test]
+    fn a_silent_plugin_sleeps_after_its_tail_and_wakes_without_a_click() {
+        let run = |sleep: u32| {
+            TEST_NAP.with(|t| t.set(Some((sleep, false))));
+            let bank = nap_bank();
+            let mut c = Chain::new("Nap", 48_000, 2);
+            let (mut all, a) = nap_play(&mut c, &bank, 1.0, 0.5);
+            let (tail, b) = nap_play(&mut c, &bank, 4.0, 0.0);
+            let live = c.take_live();
+            all.extend(&tail);
+            let (back, d) = nap_play(&mut c, &bank, 1.0, 0.5);
+            all.extend(&back);
+            TEST_NAP.with(|t| t.set(None));
+            (all, a, b, d, live)
+        };
+        let (awake, _, never, _, _) = run(0);
+        let (nap, a, b, d, live) = run(1);
+        assert_eq!((a, never, d), (0, 0, 0), "awake whenever there is sound, and always with the setting at 0");
+        assert!(b > 100, "asleep for part of the quiet: {b} blocks");
+        assert!(b < 560, "but only after the tail and a second of silence: {b} blocks");
+        assert_eq!((live.asleep.as_slice(), live.cost_ms.as_slice()), (&[true][..], &[0.0][..]));
+        let worst = awake.iter().zip(&nap).map(|(x, y)| (x - y).abs()).fold(0.0, f32::max);
+        assert!(worst < 2.0 * SILENT, "the sound is the same as with it never asleep: {worst}");
+    }
+
+    #[test]
+    fn a_sleeping_plugin_wakes_for_a_note_an_edit_and_its_sidechain() {
+        TEST_NAP.with(|t| t.set(Some((1, false))));
+        let bank = nap_bank();
+        let mut c = Chain::new("Nap", 48_000, 2);
+        let asleep = |c: &mut Chain| {
+            nap_play(c, &bank, 1.5, 0.0);
+            assert!(c.slots[0].nap.asleep);
+        };
+        let mut v = vec![0.0; 512];
+        asleep(&mut c);
+        c.process_midi(&bank, &mut v, &[]);
+        assert!(c.slots[0].nap.asleep, "no notes, no reason to wake");
+        c.process_midi(&bank, &mut v, &crate::miditrack::all_notes_off_events());
+        assert!(!c.slots[0].nap.asleep);
+        asleep(&mut c);
+        c.arm_sidechain(&[0], &[0.5; 512]);
+        c.process(&bank, &mut v);
+        assert!(!c.slots[0].nap.asleep);
+        asleep(&mut c);
+        bank.update(|f| {
+            f.chains.iter_mut().find(|c| c.name == "Nap").unwrap().effects[0].state = "AAAA".into();
+            Ok(())
+        })
+        .unwrap();
+        c.process(&bank, &mut v);
+        assert!(!c.slots[0].nap.asleep);
+        TEST_NAP.with(|t| t.set(None));
+    }
+
+    #[test]
+    fn a_switched_off_plugin_unloads_only_when_asked() {
+        for unload in [false, true] {
+            TEST_NAP.with(|t| t.set(Some((30, unload))));
+            let bank = nap_bank();
+            let mut c = Chain::new("Nap", 48_000, 2);
+            nap_play(&mut c, &bank, 0.1, 0.5);
+            nap_switch(&bank, false);
+            nap_play(&mut c, &bank, 0.1, 0.5);
+            assert_eq!(c.slots[0].fx.is_some(), !unload, "unload: {unload}");
+            if unload {
+                // Setting back to normal: it is loaded again, ready to use.
+                TEST_NAP.with(|t| t.set(Some((30, false))));
+                nap_play(&mut c, &bank, 0.1, 0.5);
+                assert!(c.slots[0].fx.is_some());
+                TEST_NAP.with(|t| t.set(Some((30, true))));
+                nap_play(&mut c, &bank, 0.1, 0.5);
+                assert!(c.slots[0].fx.is_none());
+            }
+            nap_switch(&bank, true);
+            nap_play(&mut c, &bank, 0.1, 0.5);
+            assert!(c.slots[0].fx.is_some() && c.slots[0].level == 1.0, "and it plays again when switched on");
+        }
+        TEST_NAP.with(|t| t.set(None));
+    }
+
     #[test]
     fn parked_plugins_load_once_the_strip_has_warmed() {
         let bank = Bank::new(seed(), None);
@@ -2600,6 +3132,44 @@ mod tests {
         assert!(f.chains[0].effects[0].sc_post, "post-fader is the default tap");
         let j = serde_json::to_string(&f).unwrap();
         assert!(j.contains("\"sc_src\":\"mic\"") && !j.contains("sc_post"), "{j}");
+    }
+
+    #[test]
+    fn only_the_reverb_takes_a_recording() {
+        let with = |kind: &str| {
+            let mut e = EffectCfg::new(kind, true, "", &[]);
+            e.path = "C:/Rooms/Hall.wav".into();
+            check_effects("T", &[e], 0)
+        };
+        with("hybrid-reverb").unwrap();
+        assert!(with("compressor").is_err());
+        assert!(with("group").is_err());
+    }
+
+    #[test]
+    fn a_room_recording_opens_at_the_engine_rate() {
+        let p = std::env::temp_dir().join(format!("etcher-room-{}.wav", std::process::id()));
+        // One second of 16-bit stereo at 24 kHz: left at half, right silent.
+        let data: Vec<u8> = (0..24_000).flat_map(|_| [0u8, 0x40, 0, 0]).collect();
+        let mut w = b"RIFF".to_vec();
+        w.extend((36 + data.len() as u32).to_le_bytes());
+        w.extend(b"WAVEfmt ");
+        w.extend(16u32.to_le_bytes());
+        w.extend([1, 0, 2, 0]);
+        w.extend(24_000u32.to_le_bytes());
+        w.extend(96_000u32.to_le_bytes());
+        w.extend([4, 0, 16, 0]);
+        w.extend(b"data");
+        w.extend((data.len() as u32).to_le_bytes());
+        w.extend(&data);
+        std::fs::write(&p, w).unwrap();
+        let got = open_room(&p.to_string_lossy(), 48_000);
+        let _ = std::fs::remove_file(&p);
+        let got = got.unwrap();
+        assert!((got.len() as i64 - 48_000).abs() < 100, "{} frames", got.len());
+        let mid = got[24_000];
+        assert!((mid[0] - 0.5).abs() < 0.01 && mid[1].abs() < 0.001, "{mid:?}");
+        assert!(open_room("C:/nowhere/at-all.wav", 48_000).is_err());
     }
 
     #[test]
@@ -2796,6 +3366,65 @@ mod tests {
         assign_ids_in(&mut l, &mut Default::default());
         assert_eq!(l[0].macros[0].maps.len(), 1);
         check_effects("C", &l, 0).unwrap();
+    }
+
+    /// An LFO "l" ahead of a volume "v" it moves.
+    fn mover(min: f32, max: f32) -> Vec<EffectCfg> {
+        let mut l = cfg_with_id("lfo", "l");
+        l.params.insert("rate".into(), 5.0);
+        l.params.insert("smooth".into(), 0.0);
+        l.maps = vec![MacroMap { step: "v".into(), param: number_of("volume").0.into(), min, max }];
+        vec![l, cfg_with_id("volume", "v")]
+    }
+
+    #[test]
+    fn an_lfo_moves_a_setting_and_gives_it_back() {
+        let (_, vmin, vmax) = number_of("volume");
+        let mut c = Chain::new("Voice", 48_000, 2);
+        let mut fx = mover(vmin, vmax);
+        c.build_direct(&fx);
+        let mut heard = |c: &mut Chain| -> (f32, f32) {
+            let (mut lo, mut hi) = (f32::MAX, 0f32);
+            for i in 0..400 {
+                let mut b = vec![0.1; 256 * 2];
+                c.run(&mut b, false);
+                if i > 100 {
+                    let top = b.iter().fold(0f32, |m, x| m.max(x.abs()));
+                    (lo, hi) = (lo.min(top), hi.max(top));
+                }
+            }
+            (lo, hi)
+        };
+        let (lo, hi) = heard(&mut c);
+        assert!(hi > lo * 4.0 + 0.01, "the volume swings: {lo} to {hi}");
+        fx[0].on = false;
+        c.build_direct(&fx);
+        let (lo, hi) = heard(&mut c);
+        assert!((hi - lo).abs() < 1e-4 && (hi - 0.1).abs() < 0.01, "switched off, it is back where it was: {lo} to {hi}");
+    }
+
+    #[test]
+    fn what_an_lfo_moves_is_checked_and_follows_copies() {
+        let (vp, vmin, vmax) = number_of("volume");
+        let check = |l: &[EffectCfg]| check_movers("C", l, l);
+        check(&mover(vmin, vmax)).unwrap();
+        assert!(check(&mover(vmin, vmax + 1.0)).is_err());
+        assert!(check(&mover(vmin, vmax)[..1]).is_err(), "the device is not there");
+        let mut v = cfg_with_id("volume", "v");
+        v.maps = vec![MacroMap { step: "v".into(), param: vp.into(), min: vmin, max: vmax }];
+        assert!(check(&[v]).is_err(), "a volume moves nothing");
+
+        let mut g = cfg_with_id("group", "r");
+        g.effects = mover(vmin, vmax);
+        let mut c = ChainCfg { name: "C".into(), effects: vec![g.clone(), g], ..Default::default() };
+        assign_chain_ids(&mut c);
+        assert_eq!(c.effects[0].effects[0].maps[0].step, "v");
+        assert_ne!(c.effects[1].effects[1].id, "v");
+        assert_eq!(c.effects[1].effects[0].maps[0].step, c.effects[1].effects[1].id, "the copy moves its own volume");
+        c.effects[0].effects.pop();
+        assign_chain_ids(&mut c);
+        assert!(c.effects[0].effects[0].maps.is_empty(), "a removed device is let go");
+        assert!(serde_json::to_value(&c.effects[0].effects[0]).unwrap().get("maps").is_none());
     }
 
     #[test]

@@ -67,6 +67,12 @@ pub struct Settings {
     pub cue_device: String,
     /// Run the strips' effects on several cores at once.
     pub parallel_mix: bool,
+    /// Seconds a plug-in must be silent, in and out, before it sleeps.
+    /// 0 never lets one sleep.
+    pub plugin_sleep_s: u32,
+    /// Let a plug-in go when it is switched off. Off (the default) keeps it
+    /// loaded, so switching it on is instant; on saves its memory.
+    pub plugin_unload_off: bool,
     /// Plug-in delay compensation: hold latent strips back so every track
     /// lines up at the master. Off by default (opt-in): on would add delay
     /// to every other track whenever anything latent is in the set.
@@ -121,6 +127,9 @@ pub struct Settings {
     pub looper_max_ms: u32,
     /// Tempo in beats per minute for synced effects and plug-ins.
     pub tempo_bpm: u32,
+    /// Hides Etcher's own windows from clips, recordings and screen shares.
+    /// You still see and use them. Off until asked.
+    pub streamer_mode: bool,
     pub window: Option<WindowRect>,
 }
 
@@ -149,6 +158,8 @@ impl Default for Settings {
             asio_sample_rate: 0,
             cue_device: String::new(),
             parallel_mix: true,
+            plugin_sleep_s: 30,
+            plugin_unload_off: false,
             pdc_on: false,
             autosave: false,
             exclusive_mode: false,
@@ -174,6 +185,7 @@ impl Default for Settings {
             beat_repeat_history_ms: 2500,
             looper_max_ms: 20000,
             tempo_bpm: 120,
+            streamer_mode: false,
             window: None,
         }
     }
@@ -212,6 +224,7 @@ impl Settings {
         self.clip_poll_ms = self.clip_poll_ms.clamp(200, 10000);
         self.undo_depth = self.undo_depth.clamp(1, 500);
         self.plugin_cap = self.plugin_cap.clamp(10, 2000);
+        self.plugin_sleep_s = self.plugin_sleep_s.min(3600);
         self.beat_repeat_history_ms = self.beat_repeat_history_ms.clamp(1000, 10000);
         self.looper_max_ms = self.looper_max_ms.clamp(1000, 120000);
         self.tempo_bpm = self.tempo_bpm.clamp(30, 300);
@@ -645,6 +658,14 @@ pub fn load() -> Settings {
     load_path(&path())
 }
 
+/// The settings file as it is on disk, or nothing when it can't be read.
+/// A caller that skips its save on `None` can never write the defaults over a
+/// file that failed to read.
+pub fn load_saved() -> Option<Settings> {
+    let text = std::fs::read_to_string(path()).ok()?;
+    parse_file(&text).ok()
+}
+
 fn refuse_newer(s: &Settings) -> Result<(), String> {
     if s.version > SETTINGS_VERSION {
         Err(format!("Those settings are version {}, made by a newer Etcher. Update Etcher to save them.", s.version))
@@ -862,6 +883,7 @@ mod tests {
         let s: Settings = serde_json::from_str(r#"{"mode":"dark","latency_ms":12}"#).unwrap();
         let s = s.sanitize();
         assert!(s.vst3_system_folders);
+        assert!(!s.streamer_mode);
         assert!(!s.vst3_custom_on && !s.vst2_custom_on);
         assert!(s.vst3_custom_dir.is_empty() && s.vst2_custom_dir.is_empty());
         let s: Settings = serde_json::from_str(r#"{"vst3_custom_on":true,"vst3_custom_dir":"  \"D:\\Plugs\"  ","vst2_custom_dir":"a\u0007b"}"#).unwrap();
@@ -894,6 +916,15 @@ mod tests {
         let s: Settings = serde_json::from_str(r#"{"autosave":true,"exclusive_mode":true}"#).unwrap();
         let back: Settings = serde_json::from_str(&serde_json::to_string(&s.sanitize()).unwrap()).unwrap();
         assert!(back.autosave && back.exclusive_mode);
+    }
+
+    #[test]
+    fn streamer_mode_stays_off_until_asked_and_round_trips() {
+        let s: Settings = serde_json::from_str("{}").unwrap();
+        assert!(!s.streamer_mode);
+        let s: Settings = serde_json::from_str(r#"{"streamer_mode":true}"#).unwrap();
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert!(back.streamer_mode);
     }
 
     #[test]
@@ -982,6 +1013,8 @@ mod tests {
         // Every field named, so a field added later fails to compile here
         // until it is covered by the round trip.
         let s = Settings {
+            plugin_sleep_s: 45,
+            plugin_unload_off: true,
             version: SETTINGS_VERSION,
             mode: "light".into(),
             dark_theme: "dracula".into(),
@@ -1029,6 +1062,7 @@ mod tests {
             beat_repeat_history_ms: 4000,
             looper_max_ms: 45000,
             tempo_bpm: 90,
+            streamer_mode: true,
             window: Some(WindowRect { x: 24, y: 36, w: 1280, h: 800, maximized: false }),
         };
         let s = s.sanitize();

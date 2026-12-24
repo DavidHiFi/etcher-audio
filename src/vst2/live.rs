@@ -4,7 +4,7 @@
 //! shows its reason in the plugin list, the same as a missing VST3.
 
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
 use serde_json::{json, Value};
@@ -14,7 +14,7 @@ use super::{b64, editor, scan, unb64};
 use crate::fx::effects::Effect;
 use crate::fx::{Bank, EffectCfg, PluginStep};
 use crate::miditrack::{Timed, MAX_EVENTS};
-use crate::vst3::{on_ui_timeout, post_ui};
+use crate::vst3::{off_thread, on_ui_timeout, post_ui, Fault};
 
 /// The sample rate a plugin is loaded at when only its window is wanted.
 const EDIT_RATE: f64 = 48_000.0;
@@ -84,16 +84,29 @@ pub struct Shared {
     pub place: Mutex<(String, Vec<usize>)>,
     pub inst: Mutex<Option<Arc<Instance>>>,
     ready: Mutex<Option<Runner>>,
-    pub error: Mutex<String>,
+    pub error: Fault,
     /// The saved state this instance holds now, so saving it back from its own
     /// window does not load it again.
     applied: AtomicU64,
     /// Settings that arrived while it was still loading.
     pending: Mutex<Option<String>>,
     pub loading: AtomicBool,
+    /// Its usual ms a block (as bits) and whether it sleeps, told by the mix.
+    cost: AtomicU32,
+    asleep: AtomicBool,
 }
 
 static LIVE: Mutex<Vec<Weak<Shared>>> = Mutex::new(Vec::new());
+
+/// Put a new plugin on the list the page reads, without waiting for a reader.
+fn list(s: &Arc<Shared>) {
+    let w = Arc::downgrade(s);
+    if let Ok(mut g) = LIVE.try_lock() {
+        g.push(w);
+        return;
+    }
+    off_thread("etcher-plugin-list", move || LIVE.lock().unwrap().push(w));
+}
 
 fn live() -> Vec<Arc<Shared>> {
     let mut g = LIVE.lock().unwrap();
@@ -110,6 +123,12 @@ pub struct Vst2Fx {
     started: bool,
     /// The notes for the block about to be processed (room made up front).
     notes: Vec<Timed>,
+    /// The last delay read, kept for a block in which the instance is busy, so
+    /// delay compensation never flickers to nothing.
+    last_lat: AtomicU32,
+    /// Where this step sits, and whether the page has been told.
+    path: Vec<usize>,
+    placed: bool,
 }
 
 impl Vst2Fx {
@@ -131,13 +150,15 @@ impl Vst2Fx {
             place: Mutex::new((chain.to_string(), path.to_vec())),
             inst: Mutex::new(None),
             ready: Mutex::new(None),
-            error: Mutex::new(String::new()),
+            error: Fault::default(),
             applied: AtomicU64::new(0),
             pending: Mutex::new(None),
             loading: AtomicBool::new(false),
+            cost: AtomicU32::new(0),
+            asleep: AtomicBool::new(false),
         });
-        LIVE.lock().unwrap().push(Arc::downgrade(&shared));
-        Self { shared, runner: None, ch: ch.max(1), started: false, notes: Vec::with_capacity(MAX_EVENTS) }
+        list(&shared);
+        Self { shared, runner: None, ch: ch.max(1), started: false, notes: Vec::with_capacity(MAX_EVENTS), last_lat: AtomicU32::new(0), path: path.to_vec(), placed: true }
     }
 
     pub fn shared(&self) -> &Arc<Shared> {
@@ -147,30 +168,32 @@ impl Vst2Fx {
     fn start(&mut self, state: String) {
         self.started = true;
         let s = Arc::clone(&self.shared);
-        let s_err = Arc::clone(&s);
         s.loading.store(true, Ordering::Relaxed);
         // Finding the plugin may mean opening a file in a child process, so do
         // that off the plugin thread.
-        let spawned = std::thread::Builder::new()
-            .name("etcher-vst2-find".into())
-            .spawn(move || {
-                let info = match scan::locate(&s.uid, &s.file) {
-                    Ok(i) => i,
-                    Err(e) => {
-                        crate::applog::warn("plugins", format!("{}: {e}", s.name.lock().unwrap()));
-                        *s.error.lock().unwrap() = e;
-                        s.loading.store(false, Ordering::Relaxed);
-                        return;
-                    }
-                };
-                post_ui(move || load_into(&s, &info.path, &state));
-            });
-        // A failed spawn must not latch "loading" forever: report it and let
-        // the next configure() try again.
-        if let Err(e) = spawned {
-            self.started = false;
-            s_err.loading.store(false, Ordering::Relaxed);
-            *s_err.error.lock().unwrap() = format!("could not start the plugin finder: {e}");
+        off_thread("etcher-vst2-find", move || {
+            let info = match scan::locate(&s.uid, &s.file) {
+                Ok(i) => i,
+                Err(e) => {
+                    crate::applog::warn("plugins", format!("{}: {e}", s.name.lock().unwrap()));
+                    s.error.set(e);
+                    s.loading.store(false, Ordering::Relaxed);
+                    return;
+                }
+            };
+            post_ui(move || load_into(&s, &info.path, &state));
+        });
+    }
+
+    /// The page reads where this step sits. If it is reading right now, the
+    /// new place goes in with a later block instead of waiting.
+    fn tell_place(&mut self) {
+        if self.placed {
+            return;
+        }
+        if let Ok(mut p) = self.shared.place.try_lock() {
+            p.1.clone_from(&self.path);
+            self.placed = true;
         }
     }
 }
@@ -214,11 +237,11 @@ fn load_into(s: &Arc<Shared>, path: &str, state: &str) {
             if state_ok {
                 s.applied.store(state_hash(&applied_state), Ordering::Relaxed);
             }
-            *s.error.lock().unwrap() = warn.join("; ");
+            s.error.set(warn.join("; "));
         }
         Err(e) => {
             crate::applog::warn("plugins", e.clone());
-            *s.error.lock().unwrap() = e;
+            s.error.set(e);
         }
     }
     // Release: a strip that sees "done loading" also sees the runner above.
@@ -232,16 +255,27 @@ fn apply(inst: &Instance, state: &str) -> Result<(), String> {
     }
 }
 
+impl Vst2Fx {
+    /// Someone holding the instance counts as open: look again next block.
+    fn window_open(&self) -> bool {
+        self.shared.inst.try_lock().map_or(true, |g| g.as_ref().is_some_and(|i| i.window.load(Ordering::Relaxed)))
+    }
+}
+
 impl Effect for Vst2Fx {
     fn set(&mut self, _p: &[f32]) {}
 
     /// The plug-in's reported latency in samples. Reading the AEffect field
     /// directly is the same call the overview makes while audio runs.
     fn latency_samples(&self) -> u32 {
-        self.shared.inst.try_lock().ok().and_then(|g| g.clone()).map(|i| i.refresh_latency()).unwrap_or(0)
+        if let Ok(g) = self.shared.inst.try_lock() {
+            self.last_lat.store(g.as_ref().map(|i| i.refresh_latency()).unwrap_or(0), Ordering::Relaxed);
+        }
+        self.last_lat.load(Ordering::Relaxed)
     }
 
     fn process(&mut self, buf: &mut [f32]) {
+        self.tell_place();
         if self.runner.is_none() {
             if let Ok(mut g) = self.shared.ready.try_lock() {
                 self.runner = g.take();
@@ -260,6 +294,21 @@ impl Effect for Vst2Fx {
         self.notes.extend_from_slice(&events[..events.len().min(MAX_EVENTS)]);
     }
 
+    fn busy(&mut self) -> bool {
+        self.runner.is_none() || self.window_open()
+    }
+
+    fn report(&mut self, cost_ms: f32, asleep: bool) {
+        self.shared.cost.store(cost_ms.to_bits(), Ordering::Relaxed);
+        self.shared.asleep.store(asleep, Ordering::Relaxed);
+    }
+
+    /// Closing its window saves what was changed there, so only an open
+    /// window holds it.
+    fn can_unload(&self) -> bool {
+        !self.shared.loading.load(Ordering::Relaxed) && !self.window_open()
+    }
+
     /// Takes the runner first if it just arrived, so the block it lands in is
     /// already processed. A plugin that failed to load stops warming.
     fn warming(&mut self) -> bool {
@@ -272,11 +321,11 @@ impl Effect for Vst2Fx {
     }
 
     fn configure(&mut self, e: &EffectCfg, path: &[usize]) {
-        {
-            let mut p = self.shared.place.lock().unwrap();
-            if p.1 != path {
-                p.1 = path.to_vec();
-            }
+        if self.path != path {
+            self.path.clear();
+            self.path.extend_from_slice(path);
+            self.placed = false;
+            self.tell_place();
         }
         let h = state_hash(&e.state);
         if self.started && self.shared.applied.load(Ordering::Relaxed) == h {
@@ -286,7 +335,8 @@ impl Effect for Vst2Fx {
         // here): (re)start the load with this state. `applied` is stored by
         // the load only once the state has actually landed.
         let loading = self.shared.loading.load(Ordering::Relaxed);
-        let has_inst = self.shared.inst.lock().unwrap().is_some();
+        // Someone holding the instance means there is one.
+        let has_inst = self.runner.is_some() || self.shared.inst.try_lock().map(|g| g.is_some()).unwrap_or(true);
         if !self.started || (!loading && !has_inst) {
             self.start(e.state.clone());
             return;
@@ -351,8 +401,11 @@ pub fn overview() -> Value {
                 "rate": s.rate,
                 "loaded": inst.is_some(),
                 "loading": s.loading.load(Ordering::Relaxed),
-                "error": *s.error.lock().unwrap(),
+                "error": s.error.text(),
                 "latency": lat.get(n).copied().unwrap_or(0),
+                "cost_ms": f32::from_bits(s.cost.load(Ordering::Relaxed)),
+                "sleeping": s.asleep.load(Ordering::Relaxed),
+                "delay_ms": lat.get(n).copied().unwrap_or(0) as f64 * 1000.0 / s.rate.max(1.0),
                 "params": inst.as_ref().map(|i| i.param_count()).unwrap_or(0),
                 "editor": inst.as_ref().map(|i| i.has_editor()).unwrap_or(false),
             })
@@ -391,7 +444,7 @@ fn preview_inst(uid: &str, file: &str, max: std::time::Duration) -> Result<Arc<I
             if let Some(i) = inst {
                 return Ok(i);
             }
-            let e = s.error.lock().unwrap().clone();
+            let e = s.error.text();
             if !e.is_empty() && !s.loading.load(Ordering::Acquire) {
                 return Err(e);
             }
@@ -548,6 +601,29 @@ pub(crate) fn open_editor(bank: &Arc<Bank>, chain: &str, cfg: &EffectCfg, revisi
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// See the VST3 test of the same name: nothing the page or the plugin
+    /// thread can hold may stop the mix thread.
+    #[test]
+    fn configure_never_waits_for_a_lock() {
+        let e = EffectCfg { kind: "vst2".into(), ..Default::default() };
+        let mut fx = Vst2Fx::new("t", &[0], &e, 48_000.0, 2);
+        let s = Arc::clone(&fx.shared);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let place = s.place.lock().unwrap();
+        let held = (s.error.hold(), s.inst.lock().unwrap());
+        std::thread::spawn(move || {
+            fx.configure(&e, &[3, 1]);
+            let _ = fx.latency_samples();
+            let _ = tx.send(fx);
+        });
+        let got = rx.recv_timeout(std::time::Duration::from_secs(2));
+        drop(held);
+        drop(place);
+        let mut fx = got.expect("configure waited for a lock somebody else held");
+        fx.process(&mut [0.0; 8]);
+        assert_eq!(s.place.lock().unwrap().1, vec![3, 1], "the page is told the new place once the lock is free");
+    }
 
     #[test]
     fn state_identity_is_the_same_on_every_thread() {

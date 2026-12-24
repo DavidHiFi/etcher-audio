@@ -1,0 +1,23 @@
+1 ICON "../../etcher.ico"
+
+1 VERSIONINFO
+FILEVERSION 0,1,0,0
+PRODUCTVERSION 0,1,0,0
+{
+    BLOCK "StringFileInfo"
+    {
+        BLOCK "040904b0"
+        {
+            VALUE "FileDescription", "Etcher\0"
+            VALUE "ProductName", "Etcher\0"
+            VALUE "OriginalFilename", "etcher-ui.exe\0"
+            VALUE "FileVersion", "0.1.0\0"
+            VALUE "ProductVersion", "0.1.0\0"
+            VALUE "LegalCopyright", "GPL-3.0-or-later\0"
+        }
+    }
+    BLOCK "VarFileInfo"
+    {
+        VALUE "Translation", 0x409, 1200
+    }
+}

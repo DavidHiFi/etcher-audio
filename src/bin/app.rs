@@ -40,9 +40,9 @@ use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetClientRect, GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_STYLE, SWP_FRAMECHANGED,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WS_CAPTION, WS_SYSMENU, WS_THICKFRAME,
-    IsZoomed, NCCALCSIZE_PARAMS, STYLESTRUCT,
+    GetClientRect, GetWindowLongPtrW, SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos,
+    GWL_STYLE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WDA_EXCLUDEFROMCAPTURE,
+    WDA_NONE, WS_CAPTION, WS_SYSMENU, WS_THICKFRAME, IsZoomed, NCCALCSIZE_PARAMS, STYLESTRUCT,
 };
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_PROCESS_FAILED_KIND, COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED,
@@ -245,6 +245,7 @@ fn main() {
         }
     }
     let window = wb.build(&event_loop).expect("window");
+    apply_capture(window.hwnd(), start.streamer_mode);
     CUSTOM_FRAME.store(start.titlebar == "custom", Ordering::Relaxed);
     unsafe {
         let _ = SetWindowSubclass(HWND(window.hwnd() as *mut c_void), Some(frame_guard), 0xE7C5, 0);
@@ -303,6 +304,7 @@ fn main() {
             .with_inner_size(PhysicalSize::new(400u32, 300u32))
             .build(&event_loop)
             .expect("pop-up window");
+        apply_capture(pw.hwnd(), start.streamer_mode);
         let ipc = event_loop.create_proxy();
         let load = event_loop.create_proxy();
         let nav = base.clone();
@@ -350,6 +352,7 @@ fn main() {
                 .with_inner_size(PhysicalSize::new(320u32, 80u32))
                 .build(&event_loop)
                 .expect("bubble window");
+            apply_capture(bw.hwnd(), start.streamer_mode);
             let ipc = event_loop.create_proxy();
             let load = event_loop.create_proxy();
             let nav = base.clone();
@@ -397,6 +400,8 @@ fn main() {
     let item_open = MenuItem::with_id("open", "Open Etcher", true, None);
     let item_routing = CheckMenuItem::with_id("routing", "Routing on", true, false, None);
     let item_mic = CheckMenuItem::with_id("mic", "Mute microphone", true, false, None);
+    let item_streamer = CheckMenuItem::with_id("streamer", "Streamer mode", true, start.streamer_mode, None);
+    let mut capture_on = start.streamer_mode;
     let item_quit = MenuItem::with_id("quit", "Quit Etcher", true, None);
     let mut shown_once = false;
     let mut last_sync = Instant::now() - Duration::from_secs(10);
@@ -503,6 +508,7 @@ fn main() {
                     &PredefinedMenuItem::separator(),
                     &item_routing,
                     &item_mic,
+                    &item_streamer,
                     &PredefinedMenuItem::separator(),
                     &item_quit,
                 ]);
@@ -574,6 +580,28 @@ fn main() {
                         applog::error("mixer", format!("couldn't change the mic: {e}"));
                     }
                     last_sync = Instant::now() - Duration::from_secs(10);
+                }
+                "streamer" => {
+                    let app = app.as_ref().unwrap();
+                    // The file as it is now, not an older copy: the page writes
+                    // the whole file every few seconds. A file that can't be
+                    // read is left untouched rather than replaced with defaults.
+                    if let Some(mut s) = settings::load_saved() {
+                        s.streamer_mode = !s.streamer_mode;
+                        let on = s.streamer_mode;
+                        match app.save_settings(s) {
+                            Ok(_) => capture_on = on,
+                            Err(e) => applog::error("app", format!("couldn't save streamer mode: {e}")),
+                        }
+                        apply_capture(window.hwnd(), capture_on);
+                        apply_capture(pop.window.hwnd(), capture_on);
+                        for b in bubs.iter() {
+                            apply_capture(b.window.hwnd(), capture_on);
+                        }
+                        item_streamer.set_checked(capture_on);
+                    } else {
+                        applog::error("app", "couldn't read the settings, so streamer mode was left as it is");
+                    }
                 }
                 "quit" => {
                     save_rect(app.as_deref(), &window);
@@ -782,6 +810,18 @@ fn main() {
             let (on, n) = app.as_ref().map_or((false, 0), |a| a.routing_summary());
             item_routing.set_checked(on);
             item_mic.set_checked(mixer::mic_muted().unwrap_or(false));
+            let want = app.as_ref().map_or(capture_on, |a| {
+                a.settings.lock().unwrap_or_else(|e| e.into_inner()).streamer_mode
+            });
+            if want != capture_on {
+                capture_on = want;
+                apply_capture(window.hwnd(), want);
+                apply_capture(pop.window.hwnd(), want);
+                for b in bubs.iter() {
+                    apply_capture(b.window.hwnd(), want);
+                }
+            }
+            item_streamer.set_checked(capture_on);
             let t = if on {
                 format!("Etcher: routing on, {n} route{}", if n == 1 { "" } else { "s" })
             } else {
@@ -795,6 +835,17 @@ fn main() {
             }
         }
     });
+}
+
+/// Keeps one of Etcher's own windows out of clips and screen shares when
+/// Streamer mode is on. The window still draws on screen.
+fn apply_capture(hwnd: isize, on: bool) {
+    if hwnd == 0 {
+        return;
+    }
+    unsafe {
+        let _ = SetWindowDisplayAffinity(HWND(hwnd as *mut c_void), if on { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE });
+    }
 }
 
 fn close_requested(app: Option<&App>, window: &Window, webview: &wry::WebView, cf: &mut ControlFlow, tray: &mut Option<TrayIcon>) {
@@ -860,7 +911,10 @@ fn save_rect(app: Option<&App>, window: &Window) {
     if !window.is_visible() || window.is_minimized() {
         return;
     }
-    let mut s = app.settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    // The file, not the copy in memory: a tray change may have written it
+    // since this copy was last saved. Skip when it can't be read, so the
+    // window position is never saved over a file that came back as defaults.
+    let Some(mut s) = settings::load_saved() else { return };
     if window.is_maximized() {
         match s.window.as_mut() {
             Some(r) => r.maximized = true,

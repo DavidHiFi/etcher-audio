@@ -526,7 +526,6 @@ mod tests {
     use crate::fx;
     use std::sync::atomic::Ordering::{Acquire, Relaxed, Release};
     use std::sync::Arc;
-    use std::sync::Mutex;
     use std::time::{Duration, Instant};
 
     /// These tests share process-wide seams (`ENABLED`, the test-hold

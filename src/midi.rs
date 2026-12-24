@@ -56,8 +56,8 @@ pub struct Bind {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub calls: Vec<Call>,
     /// A knob, not a button: the control's 0 to 127 moves the setting from the
-    /// first number to the second, like a range on an Ableton knob. Only for
-    /// a "param" target; the setting in `calls` moves with it.
+    /// first number to the second, like a range on an Ableton knob. For a
+    /// "param" or "level" target; the setting in `calls` moves with it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub range: Option<[f32; 2]>,
     /// Works only while held: switches on at the press and off again at the
@@ -95,12 +95,36 @@ pub enum Target {
     Effects { chain: String, effects: Vec<String> },
     /// One setting: a number, "toggle", or a step like "+12".
     Param { chain: String, effect: String, param: String, value: Value },
+    /// A track or return's "volume", "pan" or "send:<return>", for a knob or
+    /// a slider. Levels run along the fader's travel, 0 (silent) to 1 (+12 dB);
+    /// pan runs -1 (left) to 1 (right). Pressed as a button it goes back to
+    /// its usual place.
+    Level { strip: String, what: String },
     /// The voice mute (every effect chain silent).
     Mute,
     /// Every effect bypassed.
     Bypass,
     /// Recording on the armed strips.
     Record,
+}
+
+/// The top of the fader, in dB. The interface's faders use the same curve.
+const FADER_TOP: f32 = 12.0;
+
+/// The linear level at a place on the fader: 0 is silent, 1 is +12 dB.
+fn fader_gain(pos: f32) -> f32 {
+    let db = pos.clamp(0.0, 1.0).powf(1.0 / 1.6) * (60.0 + FADER_TOP) - 60.0;
+    if db <= -59.95 { 0.0 } else { 10f32.powf(db / 20.0) }
+}
+
+/// The call that puts a level or pan at `v`.
+fn level_call(strip: &str, what: &str, v: f32) -> (&'static str, Value) {
+    let body = match what.split_once(':') {
+        Some(("send", to)) => json!({ "strip": strip, "sends": { to: { "level": fader_gain(v) } } }),
+        _ if what == "pan" => json!({ "strip": strip, "pan": v.clamp(-1.0, 1.0) }),
+        _ => json!({ "strip": strip, what: fader_gain(v) }),
+    };
+    ("/app/session/set", body)
 }
 
 impl Target {
@@ -120,6 +144,10 @@ impl Target {
             Target::Effect { chain, effect, value } => ("/app/fx/effect", json!({ "chain": chain, "effect": effect, "on": sw(value) })),
             Target::Effects { chain, effects } => ("/app/fx/effect", json!({ "chain": chain, "effects": effects, "on": "toggle" })),
             Target::Param { chain, effect, param, value } => ("/app/fx/effect", json!({ "chain": chain, "effect": effect, "params": { param: value } })),
+            Target::Level { strip, what } => match what.split_once(':') {
+                Some(("send", to)) => ("/app/session/set", json!({ "strip": strip, "sends": { to: { "level": 0.0 } } })),
+                _ => ("/app/session/set", json!({ "strip": strip, what: if what == "pan" { 0.0 } else { 1.0 } })),
+            },
             Target::Mute => ("/app/fx/mute", json!({})),
             Target::Bypass => ("/app/fx/bypass", json!({})),
             Target::Record => ("/app/record", json!({ "on": "toggle" })),
@@ -141,7 +169,7 @@ impl Target {
                 Target::Param { chain: chain.clone(), effect: effect.clone(), param: param.clone(), value: v }
             }
             Target::Record => return Some(("/app/record", json!({ "on": on }))),
-            Target::Mute | Target::Bypass => return None,
+            Target::Mute | Target::Bypass | Target::Level { .. } => return None,
         };
         Some(t.call())
     }
@@ -274,8 +302,15 @@ pub fn knob_value(range: [f32; 2], pos: u8) -> f32 {
 /// every number setting in its extra calls.
 fn knob_calls(b: &Bind, v: f32) -> Vec<(String, Value)> {
     let mut out = Vec::new();
-    if let Some(Target::Param { chain, effect, param, .. }) = &b.target {
-        out.push(("/app/fx/effect".to_string(), json!({ "chain": chain, "effect": effect, "params": { param: v } })));
+    match &b.target {
+        Some(Target::Param { chain, effect, param, .. }) => {
+            out.push(("/app/fx/effect".to_string(), json!({ "chain": chain, "effect": effect, "params": { param: v } })));
+        }
+        Some(Target::Level { strip, what }) => {
+            let (p, body) = level_call(strip, what, v);
+            out.push((p.to_string(), body));
+        }
+        _ => {}
     }
     for c in &b.calls {
         let mut body = if c.body.is_null() { json!({}) } else { c.body.clone() };
@@ -492,6 +527,8 @@ pub fn lit(t: &Target, now: &Now) -> Option<bool> {
                 _ => return None,
             })
         }
+        // A fader has no on and off to light.
+        Target::Level { .. } => None,
         Target::Mute => Some(now.muted),
         Target::Bypass => Some(now.bypass),
         Target::Record => Some(now.recording),
@@ -801,6 +838,24 @@ mod tests {
         assert_eq!(c[0].1["params"]["offset"], json!(12.5));
         assert_eq!(c[1].1["chain"], json!("Board"));
         assert_eq!(c[1].1["params"]["offset"], json!(12.5), "the extra call moves too");
+    }
+
+    #[test]
+    fn knobs_move_faders_pans_and_sends() {
+        let b = |what: &str, lo: f32| -> Bind {
+            serde_json::from_value(json!({ "cc": 7, "range": [lo, 1.0], "target": { "do": "level", "strip": "mic", "what": what } })).unwrap()
+        };
+        let vol = |v: f32| knob_calls(&b("volume", 0.0), v)[0].1["volume"].as_f64().unwrap();
+        assert_eq!(knob_calls(&b("volume", 0.0), 1.0)[0].0, "/app/session/set");
+        assert_eq!(vol(0.0), 0.0, "the bottom is silent");
+        assert!((vol(1.0) - 3.981).abs() < 0.01, "the top is +12 dB");
+        let unity = (60.0f32 / 72.0).powf(1.6);
+        assert!((vol(unity) - 1.0).abs() < 0.001, "0 dB sits where the fader shows it");
+        assert_eq!(knob_calls(&b("pan", -1.0), -1.0)[0].1["pan"], json!(-1.0));
+        let s = &knob_calls(&b("send:hall", 0.0), unity)[0].1["sends"]["hall"];
+        assert!((s["level"].as_f64().unwrap() - 1.0).abs() < 0.001);
+        assert!(s.get("pre").is_none(), "a knob leaves the rest of the send alone");
+        assert!(b("volume", 0.0).target.unwrap().call_held(true).is_none());
     }
 
     #[test]

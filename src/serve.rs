@@ -93,6 +93,8 @@ impl App {
         let st = settings::load();
         crate::wasapi::set_latency_ms(st.latency_ms);
         crate::pool::set_enabled(st.parallel_mix);
+        crate::fx::set_plugin_sleep_s(st.plugin_sleep_s);
+        crate::fx::set_plugin_unload_off(st.plugin_unload_off);
         crate::fx::set_repeat_history_ms(st.beat_repeat_history_ms);
         crate::fx::set_looper_max_ms(st.looper_max_ms);
         crate::fx::set_tempo_bpm(st.tempo_bpm);
@@ -333,6 +335,8 @@ impl App {
         let old = std::mem::replace(&mut *cur, s.clone());
         drop(cur);
         crate::pool::set_enabled(s.parallel_mix);
+        crate::fx::set_plugin_sleep_s(s.plugin_sleep_s);
+        crate::fx::set_plugin_unload_off(s.plugin_unload_off);
         crate::fx::set_repeat_history_ms(s.beat_repeat_history_ms);
         crate::fx::set_looper_max_ms(s.looper_max_ms);
         crate::fx::set_tempo_bpm(s.tempo_bpm);
@@ -1145,6 +1149,10 @@ fn route(app: &App, req: &Req) -> Out {
             if req.query.get("brief").is_some_and(|v| v == "1") {
                 Ok(deck_fx_view(app))
             } else {
+                // A device about to be saved as a file: open plug-in windows are read first.
+                if req.query.get("whole").is_some_and(|v| v == "1") {
+                    crate::vst3::live::capture_open_editors(app.bank()).map_err(|e| (409, e))?;
+                }
                 Ok(fx_view(app))
             }
         }
@@ -1410,13 +1418,13 @@ fn meters_msg(app: &App) -> (String, u64, bool) {
         let slot = x.clip.as_ref().map(|c| c.slot as i64).unwrap_or(-1);
         let frac = x.clip.as_ref().filter(|c| c.len > 0.0).map(|c| (c.pos / c.len).clamp(0.0, 1.0)).unwrap_or(0.0);
         let r3 = |v: f32| (v * 1000.0).round() / 1000.0;
-        // Last field: the strip's share of one block's real time, for the
+        // Second to last: the strip's share of one block's real time, for the
         // effort bars. Not hashed into `sig`: it moves every block, and a
         // moving meter is not a change on screen.
-        strips.push(json!([x.id, r3(x.peak[0]), r3(x.peak[1]), (gr * 10.0).round() / 10.0, slot, (frac * 1000.0).round() / 1000.0, r3(x.perf)]));
+        strips.push(json!([x.id, r3(x.peak[0]), r3(x.peak[1]), (gr * 10.0).round() / 10.0, slot, (frac * 1000.0).round() / 1000.0, r3(x.perf), (x.loud * 10.0).round() / 10.0]));
     }
     let sig = h.finish();
-    let msg = json!({ "running": st.running, "sig": sig.to_string(), "fx_rev": app.bank().version(), "strips": strips }).to_string();
+    let msg = json!({ "running": st.running, "sig": sig.to_string(), "fx_rev": app.bank().version(), "strips": strips, "screens": crate::fx::screens::read(), "moves": crate::fx::screens::moves() }).to_string();
     (msg, sig, st.running)
 }
 
@@ -2293,6 +2301,7 @@ fn add_midi_track(s: &mut Session, name: Option<String>, midi_from: &str, midi_c
         solo: false,
         group: String::new(),
         delay_ms: 0.0,
+        low_delay: false,
         arm: false,
         to: to.unwrap_or_else(|| "master".into()),
         sends: Default::default(),
@@ -2348,6 +2357,7 @@ fn session_add(app: &App, b: Value) -> Out {
                 solo: false,
                 group: String::new(),
                 delay_ms: 0.0,
+                low_delay: false,
                 arm: false,
                 to: to.clone().unwrap_or_else(|| "master".into()),
                 sends: Default::default(),
@@ -2374,6 +2384,7 @@ fn session_add(app: &App, b: Value) -> Out {
                 solo: false,
                 group: String::new(),
                 delay_ms: 0.0,
+                low_delay: false,
                 arm: false,
                 to: to.clone().unwrap_or_else(|| "master".into()),
             });
@@ -3541,6 +3552,10 @@ fn check(id: &str, title: &str, grade: &str, detail: impl Into<String>) -> Value
     json!({ "id": id, "title": title, "grade": grade, "detail": detail.into() })
 }
 
+fn some(n: usize, what: &str) -> String {
+    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
+}
+
 fn health(app: &App) -> Value {
     let eps = wasapi::endpoints().unwrap_or_default();
     let mut out = Vec::new();
@@ -3578,9 +3593,15 @@ fn health(app: &App) -> Value {
         }
     };
     let own = crate::vdev::Store::load(&crate::vdev::store_path());
+    let ours = crate::own::devices();
+    use etcher_devhost::Kind as Side;
     let label = |name: &str| -> String {
         match name.strip_prefix("etcher:") {
-            Some(key) => own.assigned.get(key).map(|a| a.name.clone()).unwrap_or_else(|| "Etcher device".into()),
+            Some(key) => [Side::Playback, Side::Recording]
+                .iter()
+                .find_map(|side| s.name_of(crate::own::id(key, *side)?))
+                .or_else(|| own.assigned.get(key).map(|a| a.name.clone()))
+                .unwrap_or_else(|| "Etcher device".into()),
             None => name.into(),
         }
     };
@@ -3589,6 +3610,12 @@ fn health(app: &App) -> Value {
             return has_asio(name, flow);
         }
         if let Some(key) = name.strip_prefix("etcher:") {
+            let side = if flow == Some(Flow::Render) { Side::Recording } else { Side::Playback };
+            if let Some(serial) = crate::own::id(key, side).map(|id| etcher_devhost::serial(id, side)) {
+                if ours.iter().any(|d| d.0 == serial) {
+                    return true;
+                }
+            }
             let Some(a) = own.assigned.get(key) else { return false };
             let id = match (flow, a.kind) {
                 (Some(Flow::Render), crate::vdev::Kind::Input) => Some((Flow::Capture, a.endpoint.as_str())),
@@ -3656,12 +3683,19 @@ fn health(app: &App) -> Value {
     } else if users.is_empty() {
         check("fx", "Effects", "info", format!("{} chains ready. No track uses one yet; pick one on a track's strip.", file.chains.len()))
     } else {
-        check("fx", "Effects", "ok", format!("{} chains, used by {} strip(s)", file.chains.len(), users.len()))
+        check("fx", "Effects", "ok", format!("{}, used by {}", some(file.chains.len(), "chain"), some(users.len(), "strip")))
     });
     let failed = crate::vst3::live::failed_names();
     if !failed.is_empty() {
         out.push(check("plugins", "Plug-ins passing sound through", "bad",
             format!("{} failed. Switch each affected device off and back on to retry.", failed.join(", "))));
+    }
+    let st = app.engine.status();
+    let lost = st.live.glitches.total() as usize;
+    if st.running && lost > 0 {
+        let each_hour = lost as f64 * 3600.0 / st.since_s.max(3600) as f64;
+        out.push(check("dropouts", "Dropouts", if each_hour > 10.0 { "warn" } else { "info" },
+            format!("{} in the last {}. Each one can be heard as a click.", some(lost, "dropout"), ago(st.since_s))));
     }
     if bank.bypass.load(Ordering::Relaxed) {
         out.push(check("bypass", "Effects bypassed", "warn", "Every chain is passing sound through untouched."));
@@ -3672,7 +3706,7 @@ fn health(app: &App) -> Value {
     if app.engine.recording() {
         out.push(check("rec", "Recording", "info", "Armed strips are being written to the Recordings folder."));
     }
-    let own = eps.iter().filter(|e| e.name.contains(crate::vdev::DEVICE)).count();
+    let own = ours.len() + eps.iter().filter(|e| e.name.contains(crate::vdev::DEVICE)).count();
     out.push(if own > 0 {
         check("vdev", "Virtual devices", "ok", format!("{own} Etcher virtual device ends are installed for routing between apps."))
     } else {

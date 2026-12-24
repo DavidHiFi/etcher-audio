@@ -14,7 +14,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use super::plugin::{Instance, Runner};
-use super::{b64, editor, on_ui, on_ui_timeout, post_ui, scan, unb64};
+use super::{b64, editor, off_thread, on_ui_timeout, post_ui, scan, unb64, Fault};
 use crate::fx::effects::Effect;
 use crate::fx::{effect_at, Bank, EffectCfg, PluginStep};
 use crate::miditrack::{Timed, MAX_EVENTS};
@@ -39,13 +39,16 @@ pub struct Shared {
     pub place: Mutex<(String, Vec<usize>)>,
     pub inst: Mutex<Option<Arc<Instance>>>,
     ready: Mutex<Option<Runner>>,
-    pub error: Mutex<String>,
+    pub error: Fault,
     /// The saved state this instance holds now, so saving it back from its own
     /// window does not load it again.
     applied: AtomicU64,
     /// Settings that arrived while it was still loading.
     pending: Mutex<Option<(String, String)>>,
     pub loading: AtomicBool,
+    /// Its usual ms a block (as bits) and whether it sleeps, told by the mix.
+    cost: AtomicU32,
+    asleep: AtomicBool,
     /// The settings (and key-moved values) this instance was asked to load
     /// with, kept so a failed load can be retried after a rescan.
     want: Mutex<Option<(String, String, Vec<(String, f32)>)>>,
@@ -111,6 +114,16 @@ fn marker_blocks(path: &str, uid: &str) -> bool {
 }
 
 static LIVE: Mutex<Vec<Weak<Shared>>> = Mutex::new(Vec::new());
+
+/// Put a new plugin on the list the page reads, without waiting for a reader.
+fn list(s: &Arc<Shared>) {
+    let w = Arc::downgrade(s);
+    if let Ok(mut g) = LIVE.try_lock() {
+        g.push(w);
+        return;
+    }
+    off_thread("etcher-plugin-list", move || LIVE.lock().unwrap().push(w));
+}
 
 fn live() -> Vec<Arc<Shared>> {
     let mut g = LIVE.lock().unwrap();
@@ -185,6 +198,11 @@ pub struct PluginFx {
     sc_active: bool,
     /// The runner's failure has been written into the shared error.
     reported_fail: bool,
+    /// Where this step sits, and whether the page has been told.
+    path: Vec<usize>,
+    placed: bool,
+    /// Where the note-offs of a switched-off instrument sound.
+    sink: Vec<f32>,
 }
 
 impl PluginFx {
@@ -198,17 +216,19 @@ impl PluginFx {
             place: Mutex::new((chain.to_string(), path.to_vec())),
             inst: Mutex::new(None),
             ready: Mutex::new(None),
-            error: Mutex::new(String::new()),
+            error: Fault::default(),
             applied: AtomicU64::new(0),
             pending: Mutex::new(None),
             loading: AtomicBool::new(false),
+            cost: AtomicU32::new(0),
+            asleep: AtomicBool::new(false),
             want: Mutex::new(None),
             harvested: Mutex::new(None),
             harvest_posted: AtomicBool::new(false),
             restart_posted: AtomicBool::new(false),
         });
-        LIVE.lock().unwrap().push(Arc::downgrade(&shared));
-        Self { shared, runner: None, ch: ch.max(1), started: false, notes: Vec::with_capacity(MAX_EVENTS), last_lat: AtomicU32::new(0), refresh_posted: Arc::new(AtomicBool::new(false)), suspended: false, sc_active: false, reported_fail: false }
+        list(&shared);
+        Self { shared, runner: None, ch: ch.max(1), started: false, notes: Vec::with_capacity(MAX_EVENTS), last_lat: AtomicU32::new(0), refresh_posted: Arc::new(AtomicBool::new(false)), suspended: false, sc_active: false, reported_fail: false, path: path.to_vec(), placed: true, sink: Vec::with_capacity(512 * ch.max(1)) }
     }
 
     pub fn shared(&self) -> &Arc<Shared> {
@@ -218,31 +238,34 @@ impl PluginFx {
     fn start(&mut self, state: String, ctrl: String, moved: Vec<(String, f32)>) {
         self.started = true;
         let s = Arc::clone(&self.shared);
-        *s.want.lock().unwrap() = Some((state.clone(), ctrl.clone(), moved.clone()));
         s.loading.store(true, Ordering::Relaxed);
-        let sf = Arc::clone(&s);
-        // Finding the plugin may mean a scan, so do that off the plugin thread.
-        let spawned = std::thread::Builder::new()
-            .name("etcher-plugin-find".into())
-            .spawn(move || {
-                let info = match scan::locate(&sf.uid) {
-                    Ok(i) => i,
-                    Err(e) => {
-                        crate::applog::warn("plugins", format!("{}: {e}", sf.name.lock().unwrap()));
-                        *sf.error.lock().unwrap() = e;
-                        sf.loading.store(false, Ordering::Relaxed);
-                        return;
-                    }
-                };
-                post_ui(move || load_into(&sf, &info.path, &state, &ctrl, &moved));
-            });
-        if let Err(e) = spawned {
-            // A finder that never started must not look like a load still
-            // in flight: clear the flags and say why, so the next retry
-            // (a rebuild, or a rescan) can try again.
-            crate::applog::warn("plugins", format!("{}: could not start the plugin finder: {e}", s.name.lock().unwrap()));
-            *s.error.lock().unwrap() = format!("could not start looking for this plugin ({e})");
-            s.loading.store(false, Ordering::Relaxed);
+        // Finding the plugin may mean a scan, so do that off the plugin
+        // thread. The caller may be the mix thread: it takes no lock here.
+        off_thread("etcher-plugin-find", move || {
+            *s.want.lock().unwrap() = Some((state.clone(), ctrl.clone(), moved.clone()));
+            *s.harvested.lock().unwrap() = None;
+            let info = match scan::locate(&s.uid) {
+                Ok(i) => i,
+                Err(e) => {
+                    crate::applog::warn("plugins", format!("{}: {e}", s.name.lock().unwrap()));
+                    s.error.set(e);
+                    s.loading.store(false, Ordering::Relaxed);
+                    return;
+                }
+            };
+            post_ui(move || load_into(&s, &info.path, &state, &ctrl, &moved));
+        });
+    }
+
+    /// The page reads where this step sits. If it is reading right now, the
+    /// new place goes in with a later block instead of waiting.
+    fn tell_place(&mut self) {
+        if self.placed {
+            return;
+        }
+        if let Ok(mut p) = self.shared.place.try_lock() {
+            p.1.clone_from(&self.path);
+            self.placed = true;
         }
     }
 
@@ -251,7 +274,11 @@ impl PluginFx {
     fn adopt_runner(&mut self) {
         if let Ok(mut g) = self.shared.ready.try_lock() {
             if g.is_some() {
-                self.runner = g.take();
+                let old = std::mem::replace(&mut self.runner, g.take());
+                if let Some(old) = old {
+                    // Its buffers are freed where plugins are let go.
+                    post_ui(move || drop(old));
+                }
                 self.reported_fail = false;
                 // A fresh runner is a fresh chance: its own failure flag
                 // starts clear, so the instance flag it may have tripped
@@ -260,7 +287,7 @@ impl PluginFx {
                 if let Some(r) = &self.runner {
                     r.inst.failed.store(false, Ordering::Relaxed);
                 }
-                self.shared.error.lock().unwrap().clear();
+                self.shared.error.clear();
                 // A sidechain tap picked while this plugin was still
                 // loading spent its on/off edge before anyone could switch
                 // the bus: switch it now that a runner (and instance) exist.
@@ -282,7 +309,7 @@ fn load_into(s: &Arc<Shared>, path: &str, state: &str, ctrl: &str, moved: &[(Str
     if marker_blocks(path, &s.uid) {
         let e = format!("{} crashed while loading last time, so it was not started (toggle its step off and on to try again)", s.name.lock().unwrap());
         crate::applog::warn("plugins", &e);
-        *s.error.lock().unwrap() = e;
+        s.error.set(e);
         s.loading.store(false, Ordering::Release);
         return;
     }
@@ -313,7 +340,7 @@ fn load_into(s: &Arc<Shared>, path: &str, state: &str, ctrl: &str, moved: &[(Str
             crate::applog::info("plugins", format!("{} is running ({} samples of delay)", inst.name, inst.latency.load(Ordering::Relaxed)));
             *s.ready.lock().unwrap() = Some(Runner::new(Arc::clone(&inst)));
             *s.inst.lock().unwrap() = Some(inst);
-            s.error.lock().unwrap().clear();
+            s.error.clear();
             // The instance now holds these settings (a later harvest may
             // supersede them; the harvest keeps its own copy).
             s.applied.store(state_hash(state, ctrl), Ordering::Relaxed);
@@ -322,7 +349,7 @@ fn load_into(s: &Arc<Shared>, path: &str, state: &str, ctrl: &str, moved: &[(Str
         }
         Ok(Err(e)) => {
             crate::applog::warn("plugins", &e);
-            *s.error.lock().unwrap() = e;
+            s.error.set(e);
             // The plugin answered and refused; a retry is allowed.
             clear_marker(path, &s.uid);
         }
@@ -330,7 +357,7 @@ fn load_into(s: &Arc<Shared>, path: &str, state: &str, ctrl: &str, moved: &[(Str
             // A panic while loading: the marker stays, so the next attempt
             // is skipped once instead of panicking in a loop.
             crate::applog::warn("plugins", &e);
-            *s.error.lock().unwrap() = e;
+            s.error.set(e);
         }
     }
     // Release: a strip that sees "done loading" also sees the runner above.
@@ -356,7 +383,7 @@ fn schedule_reconcile(s: &Arc<Shared>, inst: &Arc<Instance>) {
             Ok(false) => {}
             Err(e) => {
                 crate::applog::warn("plugins", &e);
-                *s2.error.lock().unwrap() = e;
+                s2.error.set(e);
             }
         }
     });
@@ -372,7 +399,7 @@ fn schedule_harvest(s: &Arc<Shared>, inst: &Arc<Instance>) {
         return;
     }
     let (s2, i2) = (Arc::clone(s), Arc::clone(inst));
-    let spawned = std::thread::Builder::new().name("etcher-plugin-harvest".into()).spawn(move || {
+    off_thread("etcher-plugin-harvest", move || {
         // Trailing debounce: wait until the knob moves settle.
         loop {
             let t = i2.edits.touched.load(Ordering::Relaxed);
@@ -399,9 +426,6 @@ fn schedule_harvest(s: &Arc<Shared>, inst: &Arc<Instance>) {
             }
         });
     });
-    if spawned.is_err() {
-        s.harvest_posted.store(false, Ordering::Relaxed);
-    }
 }
 
 /// An explicit set save also includes unclosed windows on bypassed and
@@ -498,7 +522,7 @@ pub fn harvest_all(bank: &Arc<Bank>) -> usize {
 /// Retry one failed load now that a rescan may have found the plugin (or a
 /// licence may have been fixed since). Finder-thread first, like `start`.
 fn retry_shared(s: &Arc<Shared>) {
-    if s.loading.load(Ordering::Relaxed) || s.inst.lock().unwrap().is_some() || s.error.lock().unwrap().is_empty() {
+    if s.loading.load(Ordering::Relaxed) || s.inst.lock().unwrap().is_some() || !s.error.is_set() {
         return;
     }
     let Some((state, ctrl, moved)) = s.want.lock().unwrap().clone() else { return };
@@ -508,7 +532,7 @@ fn retry_shared(s: &Arc<Shared>) {
         let info = match scan::locate(&sf.uid) {
             Ok(i) => i,
             Err(e) => {
-                *sf.error.lock().unwrap() = e;
+                sf.error.set(e);
                 sf.loading.store(false, Ordering::Relaxed);
                 return;
             }
@@ -560,6 +584,7 @@ impl Effect for PluginFx {
     }
 
     fn process(&mut self, buf: &mut [f32]) {
+        self.tell_place();
         self.adopt_runner();
         if self.suspended {
             // Back on after a bypass: restart processing on the plugin
@@ -576,7 +601,8 @@ impl Effect for PluginFx {
             self.notes.clear();
             if r.failed && !self.reported_fail {
                 self.reported_fail = true;
-                *self.shared.error.lock().unwrap() = format!("{} keeps failing; its sound passes dry (toggle the step off and on to try it again)", r.inst.name);
+                let (s, i) = (Arc::clone(&self.shared), Arc::clone(&r.inst));
+                post_ui(move || s.error.set(format!("{} keeps failing; its sound passes dry (toggle the step off and on to try it again)", i.name)));
             }
             if r.inst.edits.dirty.load(Ordering::Relaxed) {
                 schedule_harvest(&self.shared, &r.inst);
@@ -628,9 +654,11 @@ impl Effect for PluginFx {
     fn listen(&mut self, buf: &[f32]) {
         if let Some(r) = &mut self.runner {
             if r.has_held_notes() {
-                let offs = r.held_offs();
-                let mut sink = vec![0.0f32; buf.len()];
-                r.process_events(&mut sink, self.ch, &offs);
+                self.notes.clear();
+                r.held_offs(&mut self.notes);
+                self.sink.clear();
+                self.sink.resize(buf.len(), 0.0);
+                r.process_events(&mut self.sink, self.ch, &self.notes);
             }
             if r.inst.edits.dirty.load(Ordering::Relaxed) {
                 schedule_harvest(&self.shared, &r.inst);
@@ -647,6 +675,31 @@ impl Effect for PluginFx {
         }
     }
 
+    fn busy(&mut self) -> bool {
+        let Some(r) = &self.runner else { return true };
+        let e = &r.inst.edits;
+        if e.dirty.load(Ordering::Relaxed) {
+            schedule_harvest(&self.shared, &r.inst);
+        }
+        r.inst.window.load(Ordering::Relaxed) || e.queue.try_lock().map_or(true, |q| !q.is_empty())
+    }
+
+    fn tail(&self) -> u32 {
+        self.runner.as_ref().map_or(0, |r| r.inst.tail.load(Ordering::Relaxed))
+    }
+
+    fn report(&mut self, cost_ms: f32, asleep: bool) {
+        self.shared.cost.store(cost_ms.to_bits(), Ordering::Relaxed);
+        self.shared.asleep.store(asleep, Ordering::Relaxed);
+    }
+
+    /// A knob moved in its window stays here until the set is saved.
+    fn can_unload(&self) -> bool {
+        let Some(r) = &self.runner else { return !self.shared.loading.load(Ordering::Relaxed) };
+        let edited = self.shared.editor_revision.load(Ordering::Relaxed) != 0 && r.inst.edits.dirty.load(Ordering::Relaxed);
+        !edited && !r.inst.window.load(Ordering::Relaxed) && self.shared.harvested.try_lock().is_ok_and(|h| h.is_none())
+    }
+
     /// Takes the runner first if it just arrived, so the block it lands in is
     /// already processed. A plugin that failed to load stops warming.
     fn warming(&mut self) -> bool {
@@ -655,15 +708,15 @@ impl Effect for PluginFx {
     }
 
     fn configure(&mut self, e: &EffectCfg, path: &[usize]) {
-        {
-            let mut p = self.shared.place.lock().unwrap();
-            if p.1 != path {
-                p.1 = path.to_vec();
-            }
+        if self.path != path {
+            self.path.clear();
+            self.path.extend_from_slice(path);
+            self.placed = false;
+            self.tell_place();
         }
         let h = state_hash(&e.state, &e.ctrl);
         let s = &self.shared;
-        let failed = !s.error.lock().unwrap().is_empty();
+        let failed = s.error.is_set();
         let no_inst = s.inst.try_lock().map(|g| g.is_none()).unwrap_or(false);
         let loading = s.loading.load(Ordering::Relaxed);
         if self.started && s.applied.load(Ordering::Relaxed) == h && !failed {
@@ -682,7 +735,6 @@ impl Effect for PluginFx {
         // rescanned since). A failed apply on a running plugin instead
         // falls through to the apply job below, which is its own retry.
         if failed && no_inst && !loading {
-            *s.harvested.lock().unwrap() = None;
             self.start(e.state.clone(), e.ctrl.clone(), e.params.iter().map(|(k, v)| (k.clone(), *v)).collect());
             return;
         }
@@ -697,14 +749,14 @@ impl Effect for PluginFx {
                 Some(i) => match apply(&i, &st, &ct) {
                     Ok(()) => {
                         s.applied.store(h, Ordering::Relaxed);
-                        s.error.lock().unwrap().clear();
+                        s.error.clear();
                         // The new settings may have changed the true delay
                         // (oversampling) without the plugin raising its flag.
                         i.force_latency();
                     }
                     Err(e) => {
                         crate::applog::warn("plugins", &e);
-                        *s.error.lock().unwrap() = e;
+                        s.error.set(e);
                         s.applied.store(0, Ordering::Relaxed);
                     }
                 },
@@ -744,7 +796,7 @@ pub fn failed_names() -> Vec<String> {
             continue;
         }
         let failed = current_inst(&slot).is_some_and(|i| i.failed.load(Ordering::Relaxed));
-        if failed || !slot.error.lock().unwrap().is_empty() {
+        if failed || slot.error.is_set() {
             names.push(slot.name.lock().unwrap().clone());
         }
     }
@@ -776,8 +828,11 @@ pub fn overview() -> Value {
                 "rate": s.rate,
                 "loaded": inst.is_some(),
                 "loading": s.loading.load(Ordering::Relaxed),
-                "error": *s.error.lock().unwrap(),
+                "error": s.error.text(),
                 "latency": inst.as_ref().map(|i| if i.failed.load(Ordering::Relaxed) { 0 } else { i.latency.load(Ordering::Relaxed) }).unwrap_or(0),
+                "cost_ms": f32::from_bits(s.cost.load(Ordering::Relaxed)),
+                "sleeping": s.asleep.load(Ordering::Relaxed),
+                "delay_ms": inst.as_ref().map(|i| if i.failed.load(Ordering::Relaxed) { 0 } else { i.latency.load(Ordering::Relaxed) }).unwrap_or(0) as f64 * 1000.0 / s.rate.max(1.0),
                 "failed": inst.as_ref().is_some_and(|i| i.failed.load(Ordering::Relaxed)),
                 "warning": inst.as_ref().map(|i| i.warning()).unwrap_or_default(),
                 "params": inst.as_ref().map(|i| i.param_count()).unwrap_or(0),
@@ -974,7 +1029,7 @@ fn preview_inst(uid: &str, max: Duration) -> Result<(Arc<Shared>, Arc<Instance>)
             if let Some(i) = inst {
                 return Ok((s, i));
             }
-            let e = s.error.lock().unwrap().clone();
+            let e = s.error.text();
             if !e.is_empty() && !s.loading.load(Ordering::Acquire) {
                 return Err(e);
             }
@@ -1042,6 +1097,31 @@ fn reapply(inst: &Instance, moved: &[(String, f32)]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The page and the plugin thread hold these locks while they read or
+    /// load. The mix thread calls `configure`, so it may wait for none of them.
+    #[test]
+    fn configure_never_waits_for_a_lock() {
+        let e = EffectCfg { kind: "plugin".into(), uid: "NOT-A-PLUGIN".into(), ..Default::default() };
+        let mut fx = PluginFx::new("t", &[0], &e, 48_000.0, 2);
+        fx.started = true;
+        fx.shared.applied.store(state_hash("", ""), Ordering::Relaxed);
+        let s = Arc::clone(&fx.shared);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let place = s.place.lock().unwrap();
+        let held = (s.error.hold(), s.want.lock().unwrap(), s.harvested.lock().unwrap(), s.inst.lock().unwrap());
+        std::thread::spawn(move || {
+            fx.configure(&e, &[3, 1]);
+            let _ = fx.latency_samples();
+            let _ = tx.send(fx);
+        });
+        let got = rx.recv_timeout(Duration::from_secs(2));
+        drop(held);
+        drop(place);
+        let mut fx = got.expect("configure waited for a lock somebody else held");
+        fx.process(&mut [0.0; 8]);
+        assert_eq!(s.place.lock().unwrap().1, vec![3, 1], "the page is told the new place once the lock is free");
+    }
 
     #[test]
     fn open_uses_the_clicked_id_even_when_another_copy_takes_its_place() {
